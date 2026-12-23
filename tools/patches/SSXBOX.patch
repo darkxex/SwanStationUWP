@@ -84,17 +84,54 @@ index f4def5d3..c3068a98 100644
        free(path_wide);
  #endif
 diff --git a/src/common/CMakeLists.txt b/src/common/CMakeLists.txt
-index 18f6320e..1fb2c6f4 100644
+index 18f6320e..807cd2f0 100644
 --- a/src/common/CMakeLists.txt
 +++ b/src/common/CMakeLists.txt
-@@ -105,6 +105,7 @@ if(WIN32)
+@@ -105,6 +105,8 @@ if(WIN32)
      d3d11/stream_buffer.h
      d3d11/texture.cpp
      d3d11/texture.h
++    d3d_common/embedded_blend.cpp
 +    d3d_common/embedded_mmpx.cpp
      d3d_common/embedded_shaders.cpp
      d3d_common/embedded_shaders.h
      display.hlsl.h
+diff --git a/src/common/d3d_common/embedded_blend.cpp b/src/common/d3d_common/embedded_blend.cpp
+new file mode 100644
+index 00000000..0e826333
+--- /dev/null
++++ b/src/common/d3d_common/embedded_blend.cpp
+@@ -0,0 +1,30 @@
++// Accurate blending (SHADER_BLEND) batch shaders for the D3D11 backend. The blobs are generated at build time by
++// tools/gen-blend.py: the batch pixel shaders with their colour output replaced by a read-modify-write of the video
++// memory through a rasterizer-ordered view.
++#include "embedded_shaders.h"
++
++namespace D3DCommon::EmbeddedShaders {
++
++#include "embedded_dxbc/embedded_blend_blobs.inc"
++
++Bytecode PickBatchBlendFS(unsigned family, uint8_t lookup_mode, bool binalpha, bool disable_color_perspective)
++{
++  if (family > 7u)
++    return {nullptr, 0};
++
++  const uint8_t actual_mode = lookup_mode & 0x3u;
++  const bool raw = (lookup_mode & 0x4u) != 0;
++  unsigned tm_idx;
++  if (actual_mode == 2u)
++    tm_idx = raw ? 1u : 0u;
++  else if (actual_mode == 0u)
++    tm_idx = raw ? 3u : 2u;
++  else
++    tm_idx = raw ? 5u : 4u;
++  if (family == 0u)
++    tm_idx = 0u; // untextured: one blob
++
++  return k_blend_blobs[family][tm_idx][disable_color_perspective ? 1u : 0u][binalpha ? 1u : 0u];
++}
++
++} // namespace D3DCommon::EmbeddedShaders
 diff --git a/src/common/d3d_common/embedded_dxbc/batch_vertex_vs_textured.inc b/src/common/d3d_common/embedded_dxbc/batch_vertex_vs_textured.inc
 index 97a6f148..f7cd5691 100644
 --- a/src/common/d3d_common/embedded_dxbc/batch_vertex_vs_textured.inc
@@ -260,16 +297,20 @@ index 00000000..e00f4876
 +
 +} // namespace D3DCommon::EmbeddedShaders
 diff --git a/src/common/d3d_common/embedded_shaders.h b/src/common/d3d_common/embedded_shaders.h
-index f40ac21f..3ae2be4d 100644
+index f40ac21f..5e004ee5 100644
 --- a/src/common/d3d_common/embedded_shaders.h
 +++ b/src/common/d3d_common/embedded_shaders.h
-@@ -179,6 +179,10 @@ Bytecode PickBatchTexturedXBRFS(uint8_t lookup_mode, bool binalpha,
+@@ -179,6 +179,14 @@ Bytecode PickBatchTexturedXBRFS(uint8_t lookup_mode, bool binalpha,
                                   bool per_sample_shading,
                                   bool disable_color_perspective);
  
 +// MMPX family: 0 = MMPX, 1 = MMPX 3.0, 2 = MMPX 3.2. Returns {nullptr, 0} when there is no variant.
 +Bytecode PickBatchTexturedMMPXFS(unsigned family, uint8_t lookup_mode, bool binalpha, bool use_dual_source,
 +                                 uint32_t multisamples, bool per_sample_shading, bool disable_color_perspective);
++
++// Accurate blending: the batch shaders that write the video memory themselves (they bind no render target; the video memory
++// is the ROV at u0). Family: 0 untextured, 1 nearest, 2 bilinear, 3 jinc2, 4 xbr, 5 mmpx, 6 mmpx30, 7 mmpx32.
++Bytecode PickBatchBlendFS(unsigned family, uint8_t lookup_mode, bool binalpha, bool disable_color_perspective);
 +
  // --------------------------------------------------------------------
  
@@ -434,10 +475,10 @@ index f4145768..136ed4a1 100644
      delta = static_cast<int64_t>(static_cast<uint64_t>(delta) << frac);
      if (delta < 0)
 diff --git a/src/core/gpu_hw_d3d11.cpp b/src/core/gpu_hw_d3d11.cpp
-index 884ae056..c2990e58 100644
+index 884ae056..5d1f0645 100644
 --- a/src/core/gpu_hw_d3d11.cpp
 +++ b/src/core/gpu_hw_d3d11.cpp
-@@ -13,6 +13,12 @@
+@@ -13,9 +13,17 @@
  #include "system.h"
  Log_SetChannel(GPU_HW_D3D11);
  
@@ -450,7 +491,12 @@ index 884ae056..c2990e58 100644
  #define HAVE_D3D11
  #include <cstring>
  #include <libretro_d3d.h>
-@@ -352,6 +358,11 @@ bool LibretroD3D11HostDisplay::Render()
++#include <d3d11_1.h>
++#include <d3d11_3.h>
+ class LibretroD3D11HostDisplayTexture : public HostDisplayTexture
+ {
+ public:
+@@ -352,6 +360,11 @@ bool LibretroD3D11HostDisplay::Render()
    m_context->PSSetShaderResources(0, 1, &null_srv);
    m_context->OMSetRenderTargets(1u, m_framebuffer.GetD3DRTVArray(), nullptr);
  
@@ -462,7 +508,200 @@ index 884ae056..c2990e58 100644
    {
      const auto [left, top, width, height] = CalculateDrawRect(display_width, display_height, 0, false);
      RenderDisplay(left, top, width, height, m_display_texture_handle, m_display_texture_width, m_display_texture_height,
-@@ -1014,11 +1025,12 @@ bool GPU_HW_D3D11::CreateStateObjects()
+@@ -486,6 +499,7 @@ bool GPU_HW_D3D11::Initialize(HostDisplay* host_display)
+     Log_ErrorPrintf("Failed to create state objects");
+     return false;
+   }
++  UpdateShaderBlending();
+ 
+   if (!CompileShaders())
+   {
+@@ -618,6 +632,7 @@ void GPU_HW_D3D11::UpdateSettings()
+     display_only_source_changed;
+   UpdateHWSettings(&framebuffer_changed, &shaders_changed, &only_dim_changed, &downsample_changed,
+                    &shader_source_changed, &display_only_source_changed);
++  const bool was_shader_blending = m_shader_blending;
+ 
+   // A downsample-mode change that UpdateHWSettings did not already fold
+   // into framebuffer_changed (Disabled <-> Box - it only sets
+@@ -641,6 +656,7 @@ void GPU_HW_D3D11::UpdateSettings()
+     m_host_display->ClearDisplayTexture();
+     CreateFramebuffer();
+   }
++  UpdateShaderBlending();
+ 
+   if (shader_source_changed)
+   {
+@@ -739,6 +755,74 @@ void GPU_HW_D3D11::UpdateSettings()
+     UpdateDisplay();
+     ResetGraphicsAPIState();
+   }
++  else if (was_shader_blending && !m_shader_blending)
++  {
++    // The shader-blended draws did not write the mask bit into the depth buffer.
++    m_depth_needs_update = false;
++    UpdateDepthBufferFromMaskBit();
++  }
++}
++
++void GPU_HW_D3D11::UpdateShaderBlending()
++{
++  // Not with MSAA (the video memory is a view of one sample) nor the PGXP depth buffer (the depth test of pixels the
++  // shader may still discard).
++  m_shader_blending = g_settings.gpu_accurate_blending && m_supports_shader_blend && m_vram_uav &&
++                      m_uav_rasterizer_state && m_multisamples == 1 && !m_pgxp_depth_buffer;
++}
++
++void GPU_HW_D3D11::SyncDepthFromMaskIfNeeded()
++{
++  if (!m_depth_needs_update)
++    return;
++  m_depth_needs_update = false;
++  UpdateDepthBufferFromMaskBit();
++}
++
++ID3D11PixelShader* GPU_HW_D3D11::GetBatchBlendPixelShader(GPUTextureFilter filter, uint8_t texture_mode)
++{
++  const uint8_t lookup_mode = (texture_mode == static_cast<uint8_t>(GPUTextureMode::Reserved_Direct16Bit))    ? 2u :
++                              (texture_mode == static_cast<uint8_t>(GPUTextureMode::Reserved_RawDirect16Bit)) ? 6u :
++                                                                                                                texture_mode;
++  const bool textured = (static_cast<GPUTextureMode>(lookup_mode) != GPUTextureMode::Disabled);
++  filter = D3D11SupportedFilter(filter);
++
++  // family: 0 untextured, 1 nearest, 2 bilinear, 3 jinc2, 4 xbr, 5 mmpx, 6 mmpx30, 7 mmpx32
++  unsigned family = 0;
++  bool binalpha = false;
++  if (textured)
++  {
++    const unsigned f = static_cast<unsigned>(filter);
++    if (f == 0)
++      family = 1;
++    else if (f < static_cast<unsigned>(GPUTextureFilter::MMPX))
++    {
++      family = 2 + (f - 1) / 2;
++      binalpha = ((f - 1) % 2) != 0;
++    }
++    else
++    {
++      family = 5 + (f - static_cast<unsigned>(GPUTextureFilter::MMPX)) / 2;
++      binalpha = ((f - static_cast<unsigned>(GPUTextureFilter::MMPX)) % 2) != 0;
++    }
++  }
++
++  const uint8_t actual_mode = lookup_mode & 0x3u;
++  const bool raw = (lookup_mode & 0x4u) != 0;
++  const unsigned tm_idx = !textured ? 0u : (actual_mode == 2u ? (raw ? 1u : 0u) : (actual_mode == 0u ? (raw ? 3u : 2u) : (raw ? 5u : 4u)));
++  const unsigned persp = m_disable_color_perspective ? 1u : 0u;
++  const size_t slot = ((((family * 6u) + tm_idx) * 2u) + persp) * 2u + (binalpha ? 1u : 0u);
++
++  ComPtr<ID3D11PixelShader>& shader = m_batch_blend_pixel_shaders[slot];
++  if (!shader)
++  {
++    const auto bc = D3DCommon::EmbeddedShaders::PickBatchBlendFS(family, lookup_mode, binalpha, m_disable_color_perspective);
++    if (bc.data)
++      shader = D3D11::ShaderCompiler::CreatePixelShader(m_device.Get(), bc.data, bc.size);
++    if (!shader)
++      Log_ErrorPrintf("Accurate blending pixel shader failed (family %u, texture mode %u)", family, texture_mode);
++  }
++  return shader.Get();
+ }
+ 
+ void GPU_HW_D3D11::MapBatchVertexPointer(uint32_t required_vertices)
+@@ -771,6 +855,26 @@ void GPU_HW_D3D11::SetCapabilities()
+   m_supports_adaptive_downsampling = true;
+   m_supports_disable_color_perspective = true;
+ 
++  // Accurate blending reads and writes the video memory in the shader: rasterizer-ordered views and typed loads and
++  // stores of RGBA8 (and a device that makes the rasterizer state for UAV-only rendering).
++  m_supports_shader_blend = false;
++  {
++    D3D11_FEATURE_DATA_D3D11_OPTIONS2 options2 = {};
++    D3D11_FEATURE_DATA_FORMAT_SUPPORT2 format2 = {DXGI_FORMAT_R8G8B8A8_UNORM, 0};
++    ComPtr<ID3D11Device1> device1;
++    if (m_device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_1 &&
++        SUCCEEDED(m_device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options2, sizeof(options2))) &&
++        options2.ROVsSupported &&
++        SUCCEEDED(m_device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &format2, sizeof(format2))) &&
++        (format2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD) &&
++        (format2.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE) &&
++        SUCCEEDED(m_device->QueryInterface(IID_PPV_ARGS(device1.GetAddressOf()))))
++    {
++      m_supports_shader_blend = true;
++    }
++    Log_InfoPrintf("Accurate blending (rasterizer-ordered views): %s", m_supports_shader_blend ? "supported" : "not supported");
++  }
++
+   m_max_multisamples = 1;
+   for (uint32_t multisamples = 2; multisamples < D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT; multisamples++)
+   {
+@@ -804,8 +908,10 @@ bool GPU_HW_D3D11::CreateFramebuffer()
+    * shaders but does not set framebuffer_changed / recreate this texture. */
+   const DXGI_FORMAT depth_format = DXGI_FORMAT_D32_FLOAT;
+ 
++  const bool want_uav = m_supports_shader_blend && samples == 1;
+   if (!m_vram_texture.Create(m_device.Get(), texture_width, texture_height, 1, samples, texture_format,
+-                             D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET) ||
++                             D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET |
++                               (want_uav ? D3D11_BIND_UNORDERED_ACCESS : 0u)) ||
+       !m_vram_depth_texture.Create(m_device.Get(), texture_width, texture_height, 1, samples, depth_format,
+                                    D3D11_BIND_DEPTH_STENCIL) ||
+       !m_vram_read_texture.Create(m_device.Get(), texture_width, texture_height, 1, 1, texture_format,
+@@ -833,6 +939,21 @@ bool GPU_HW_D3D11::CreateFramebuffer()
+   if (FAILED(hr))
+     return false;
+ 
++  if (want_uav)
++  {
++    D3D11_UNORDERED_ACCESS_VIEW_DESC uav_desc = {};
++    uav_desc.Format = texture_format;
++    uav_desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
++    uav_desc.Texture2D.MipSlice = 0;
++    hr = m_device->CreateUnorderedAccessView(m_vram_texture.GetD3DTexture(), &uav_desc,
++                                             m_vram_uav.ReleaseAndGetAddressOf());
++    if (FAILED(hr))
++    {
++      Log_WarningPrintf("CreateUnorderedAccessView failed: 0x%08X, accurate blending is off", hr);
++      m_vram_uav.Reset();
++    }
++  }
++
+   if (m_downsample_mode == GPUDownsampleMode::Adaptive)
+   {
+     const uint32_t levels = GetAdaptiveDownsamplingMipLevels();
+@@ -902,6 +1023,7 @@ void GPU_HW_D3D11::DestroyFramebuffer()
+   m_downsample_texture.Destroy();
+ 
+   m_vram_read_texture.Destroy();
++  m_vram_uav.Reset();
+   m_vram_depth_view.Reset();
+   m_vram_depth_texture.Destroy();
+   m_vram_texture.Destroy();
+@@ -950,6 +1072,24 @@ bool GPU_HW_D3D11::CreateStateObjects()
+   hr = m_device->CreateRasterizerState(&rs_desc, m_cull_none_rasterizer_state.ReleaseAndGetAddressOf());
+   if (FAILED(hr))
+     return false;
++  m_uav_rasterizer_state.Reset();
++  if (m_supports_shader_blend)
++  {
++    // Drawing with only a rasterizer-ordered view bound (no render target): the sample count is forced.
++    ComPtr<ID3D11Device1> device1;
++    if (SUCCEEDED(m_device->QueryInterface(IID_PPV_ARGS(device1.GetAddressOf()))))
++    {
++      D3D11_RASTERIZER_DESC1 rs1 = {};
++      rs1.FillMode = D3D11_FILL_SOLID;
++      rs1.CullMode = D3D11_CULL_NONE;
++      rs1.DepthClipEnable = FALSE;
++      rs1.ScissorEnable = TRUE;
++      rs1.ForcedSampleCount = 1;
++      ComPtr<ID3D11RasterizerState1> rs_state1;
++      if (SUCCEEDED(device1->CreateRasterizerState1(&rs1, rs_state1.GetAddressOf())))
++        rs_state1.As(&m_uav_rasterizer_state);
++    }
++  }
+   if (IsUsingMultisampling())
+   {
+     rs_desc.MultisampleEnable = FALSE;
+@@ -1014,11 +1154,12 @@ bool GPU_HW_D3D11::CreateStateObjects()
    if (FAILED(hr))
      return false;
  
@@ -478,7 +717,7 @@ index 884ae056..c2990e58 100644
      {
        bl_desc.RenderTarget[0].BlendEnable = TRUE;
        bl_desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-@@ -1026,7 +1038,7 @@ bool GPU_HW_D3D11::CreateStateObjects()
+@@ -1026,7 +1167,7 @@ bool GPU_HW_D3D11::CreateStateObjects()
        bl_desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
        bl_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
        bl_desc.RenderTarget[0].BlendOp =
@@ -487,7 +726,15 @@ index 884ae056..c2990e58 100644
            D3D11_BLEND_OP_REV_SUBTRACT :
            D3D11_BLEND_OP_ADD;
        bl_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-@@ -1370,7 +1382,7 @@ void GPU_HW_D3D11::ShaderCompileThreadEntryPoint()
+@@ -1042,6 +1183,7 @@ bool GPU_HW_D3D11::CreateStateObjects()
+ 
+ void GPU_HW_D3D11::DestroyStateObjects()
+ {
++  m_uav_rasterizer_state.Reset();
+   m_batch_blend_states = {};
+   m_linear_sampler_state.Reset();
+   m_point_sampler_state.Reset();
+@@ -1370,7 +1512,7 @@ void GPU_HW_D3D11::ShaderCompileThreadEntryPoint()
    // the next CompileShaders starts a fresh worker for the new
    // filter.
    const bool dual_source = m_supports_dual_source_blend;
@@ -496,7 +743,7 @@ index 884ae056..c2990e58 100644
    for (uint8_t render_mode = 0; render_mode < 4; render_mode++)
    {
      for (uint8_t texture_mode = 0; texture_mode < 9; texture_mode++)
-@@ -1395,6 +1407,7 @@ void GPU_HW_D3D11::ShaderCompileThreadEntryPoint()
+@@ -1395,6 +1537,7 @@ void GPU_HW_D3D11::ShaderCompileThreadEntryPoint()
  
  ID3D11PixelShader* GPU_HW_D3D11::GetBatchPixelShader(GPUTextureFilter filter, uint8_t render_mode, uint8_t texture_mode, bool dithering, bool interlacing)
  {
@@ -504,7 +751,7 @@ index 884ae056..c2990e58 100644
    // Apply the Reserved_*Direct16Bit dedup at the matrix level. The
    // shader source for texture_mode 3 / 7 is byte-for-byte identical
    // to 2 / 6 after macro expansion, so they share the canonical slot.
-@@ -1500,6 +1513,19 @@ ID3D11PixelShader* GPU_HW_D3D11::GetBatchPixelShader(GPUTextureFilter filter, ui
+@@ -1500,6 +1643,19 @@ ID3D11PixelShader* GPU_HW_D3D11::GetBatchPixelShader(GPUTextureFilter filter, ui
        m_per_sample_shading, m_disable_color_perspective);
      fresh = D3D11::ShaderCompiler::CreatePixelShader(m_device.Get(), bc.data, bc.size);
    }
@@ -524,7 +771,7 @@ index 884ae056..c2990e58 100644
    else
    {
      // Fifth and final pre-baked batch FS slice (e07ce04 foundation
-@@ -1652,7 +1678,7 @@ bool GPU_HW_D3D11::PrecompileBatchShaders(ShaderCompileProgressTracker& progress
+@@ -1652,7 +1808,7 @@ bool GPU_HW_D3D11::PrecompileBatchShaders(ShaderCompileProgressTracker& progress
      // one filter at a time, and the other sub-cubes get faulted in
      // on demand if the user later flips the filter setting and
      // UpdateSettings calls into this helper again).
@@ -533,20 +780,76 @@ index 884ae056..c2990e58 100644
      for (uint8_t render_mode = 0; render_mode < 4; render_mode++)
      {
        for (uint8_t texture_mode = 0; texture_mode < 9; texture_mode++)
-@@ -1820,7 +1846,7 @@ void GPU_HW_D3D11::DrawBatchVertices(BatchRenderMode render_mode, uint32_t base_
+@@ -1800,6 +1956,29 @@ void GPU_HW_D3D11::DrawBatchVertices(BatchRenderMode render_mode, uint32_t base_
+ 
+   m_context->VSSetShader(m_batch_vertex_shaders[static_cast<uint8_t>(textured)].Get(), nullptr, 0);
+ 
++  if (m_shader_blending)
++  {
++    // The shader writes the pixel itself (a rasterizer-ordered view of the video memory at u0); there is no render
++    // target and no depth buffer, the mask bit is put back into the depth buffer when something needs it.
++    ID3D11PixelShader* blend_shader = GetBatchBlendPixelShader(BF(), static_cast<uint8_t>(m_batch.texture_mode));
++    if (!blend_shader)
++      return;
++
++    ID3D11UnorderedAccessView* uav = m_vram_uav.Get();
++    m_context->PSSetShader(blend_shader, nullptr, 0);
++    m_context->OMSetBlendState(m_blend_disabled_state.Get(), nullptr, 0xFFFFFFFFu);
++    m_context->OMSetDepthStencilState(m_depth_disabled_state.Get(), 0);
++    m_context->RSSetState(m_uav_rasterizer_state.Get());
++    m_context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, 1, &uav, nullptr);
++    m_context->Draw(num_vertices, base_vertex);
++
++    // Back to the normal targets (this also unbinds the view, which the video memory's other uses need).
++    m_context->OMSetRenderTargets(1, m_vram_texture.GetD3DRTVArray(), m_vram_depth_view.Get());
++    m_context->RSSetState(m_cull_none_rasterizer_state.Get());
++    m_depth_needs_update = true;
++    return;
++  }
++
+   // Fetch the batch pixel shader via the lazy helper. In 'Enabled'
+   // precompile mode every slot was already filled at CompileShaders
+   // time so this is a single acquire load. In 'Lazy' mode this
+@@ -1814,13 +1993,13 @@ void GPU_HW_D3D11::DrawBatchVertices(BatchRenderMode render_mode, uint32_t base_
+   // and reachable, switching back to a previously-visited filter is
+   // an atomic load on an already-filled slot.
+   ID3D11PixelShader* batch_pixel_shader =
+-    GetBatchPixelShader(m_texture_filtering, static_cast<uint8_t>(render_mode), static_cast<uint8_t>(m_batch.texture_mode), m_batch.dithering,
++    GetBatchPixelShader(BF(), static_cast<uint8_t>(render_mode), static_cast<uint8_t>(m_batch.texture_mode), m_batch.dithering,
+                         m_batch.interlacing);
+   m_context->PSSetShader(batch_pixel_shader, nullptr, 0);
  
    const GPUTransparencyMode transparency_mode =
      (render_mode == BatchRenderMode::OnlyOpaque) ? GPUTransparencyMode::Disabled : m_batch.transparency_mode;
 -  m_context->OMSetBlendState(m_batch_blend_states[static_cast<uint8_t>(transparency_mode)].Get(), nullptr, 0xFFFFFFFFu);
-+  m_context->OMSetBlendState(m_batch_blend_states[(m_texture_filtering != GPUTextureFilter::Nearest ? 5u : 0u) + static_cast<uint8_t>(transparency_mode)].Get(), nullptr, 0xFFFFFFFFu);
++  m_context->OMSetBlendState(m_batch_blend_states[(BF() != GPUTextureFilter::Nearest ? 5u : 0u) + static_cast<uint8_t>(transparency_mode)].Get(), nullptr, 0xFFFFFFFFu);
  
    m_context->OMSetDepthStencilState(
      (m_batch.use_depth_buffer ?
+@@ -2010,6 +2189,8 @@ void GPU_HW_D3D11::UpdateVRAM(uint32_t x, uint32_t y, uint32_t width, uint32_t h
+ 
+   const Common::Rectangle<uint32_t> bounds = GetVRAMTransferBounds(x, y, width, height);
+   GPU_HW::UpdateVRAM(bounds.left, bounds.top, bounds.GetWidth(), bounds.GetHeight(), data, set_mask, check_mask);
++  if (check_mask)
++    SyncDepthFromMaskIfNeeded();
+ 
+   if (!check_mask)
+   {
+@@ -2054,6 +2235,9 @@ void GPU_HW_D3D11::CopyVRAM(uint32_t src_x, uint32_t src_y, uint32_t dst_x, uint
+       UpdateVRAMReadTexture();
+     IncludeVRAMDirtyRectangle(dst_bounds);
+ 
++    if (m_GPUSTAT.check_mask_before_draw)
++      SyncDepthFromMaskIfNeeded();
++
+     const VRAMCopyUBOData uniforms = GetVRAMCopyUBOData(src_x, src_y, dst_x, dst_y, width, height);
+ 
+     const Common::Rectangle<uint32_t> dst_bounds_scaled(dst_bounds * m_resolution_scale);
 diff --git a/src/core/gpu_hw_d3d11.h b/src/core/gpu_hw_d3d11.h
-index b93b3f12..813e6507 100644
+index b93b3f12..81b74d93 100644
 --- a/src/core/gpu_hw_d3d11.h
 +++ b/src/core/gpu_hw_d3d11.h
-@@ -118,7 +118,10 @@ protected:
+@@ -118,9 +118,15 @@ protected:
  
  private:
    // Currently we don't stream uniforms, instead just re-map the buffer every time and let the driver take care of it.
@@ -557,8 +860,26 @@ index b93b3f12..813e6507 100644
 +  static_assert(sizeof(BatchUBOData) <= MAX_UNIFORM_BUFFER_SIZE, "the constant buffer is smaller than the batch's constants");
  
    void SetCapabilities();
++  void UpdateShaderBlending();
++  void SyncDepthFromMaskIfNeeded();
++  ID3D11PixelShader* GetBatchBlendPixelShader(GPUTextureFilter filter, uint8_t texture_mode);
    bool CreateFramebuffer();
-@@ -252,7 +255,7 @@ private:
+   void ClearFramebuffer();
+   void DestroyFramebuffer();
+@@ -223,6 +229,12 @@ private:
+   D3D11::Texture m_vram_texture;
+   D3D11::Texture m_vram_depth_texture;
+   ComPtr<ID3D11DepthStencilView> m_vram_depth_view;
++  // Accurate blending: the video memory as a rasterizer-ordered view (the batch shader reads and writes the pixel).
++  ComPtr<ID3D11UnorderedAccessView> m_vram_uav;
++  ComPtr<ID3D11RasterizerState> m_uav_rasterizer_state;
++  std::array<ComPtr<ID3D11PixelShader>, 8 * 6 * 2 * 2> m_batch_blend_pixel_shaders; // [family][texture mode][NOPERSP][BINALPHA]
++  bool m_supports_shader_blend = false;
++  bool m_depth_needs_update = false;
+   D3D11::Texture m_vram_read_texture;
+   D3D11::Texture m_vram_encoding_texture;
+   D3D11::Texture m_display_texture;
+@@ -252,7 +264,7 @@ private:
    ComPtr<ID3D11SamplerState> m_linear_sampler_state;
    ComPtr<ID3D11SamplerState> m_trilinear_sampler_state;
  
@@ -567,7 +888,7 @@ index b93b3f12..813e6507 100644
    ComPtr<ID3D11InputLayout> m_batch_input_layout;
    std::array<ComPtr<ID3D11VertexShader>, 2> m_batch_vertex_shaders; // [textured]
  
-@@ -265,7 +268,7 @@ private:
+@@ -265,7 +277,7 @@ private:
    // compare-exchange, so the draw path reads it with one acquire load
    // and never waits on the background precompile worker. The
    // Reserved_*Direct16Bit texture modes share their canonical slot.

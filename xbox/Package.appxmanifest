@@ -7,7 +7,7 @@
   IgnorableNamespaces="uap mp rescap">
 
   <!-- Publisher must match the subject of the certificate the package is signed with (tools/deploy-xbox.ps1 makes one) -->
-  <Identity Name="SwanStationXbox" Publisher="CN=SwanStationXbox" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Identity Name="SwanStationXbox" Publisher="CN=SwanStationXbox" Version="1.0.1.0" ProcessorArchitecture="x64" />
   <mp:PhoneIdentity PhoneProductId="6b0c2d3e-52f4-4c8e-9f6a-0d4c3a1e7b22" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>

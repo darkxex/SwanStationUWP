@@ -183,9 +183,12 @@ static const Row DISPLAY[] = {
     {NULL, "BFI intensity",
      "How much the intervening frame is dimmed: 0% keeps full brightness (no BFI), 50% halves its brightness, and 100% makes it fully black. Default: 50%. Requires Black frame insertion on. Adjust with Left / Right.",
      K_SLIDER, APPLY_NOW, SP_NONE, false, INT_FIELD(black_frame_intensity), NULL, 101, 0},
+    /* Hidden: HD texture packs do not exist in the Direct3D 11 renderer yet (the texture blocks and the
+     * replacement atlas are Vulkan only), so the row would do nothing. Uncomment it when they are ported.
     {NULL, "Load HD textures",
      "Loads HD texture packs. Over FTP, go to LocalState/SwanStation/cache/ and create the folder textures if it doesn't exist, then create your game's folder inside it, for example \"SCUS-94900\" (Crash Bandicoot), and put the pack's PNG files there. Needs the GPU renderer. Takes effect with the next game.",
      K_TOGGLE, APPLY_NEXT_GAME, SP_HDTEX, false, NO_FIELD, OFF_ON, 2, 0},
+     */
     {"Screen fit", "Integer scaling", "Whole-number scale factors only: even pixels, black borders.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(integer_scale), OFF_ON, 2, 0},
     {NULL, "Smooth final scaling", "Softens the last step up to your TV's resolution.", K_TOGGLE,
