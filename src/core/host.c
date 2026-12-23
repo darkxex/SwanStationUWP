@@ -11,6 +11,8 @@
 
 #include "../gamedb.h"
 #include "../i18n.h"
+#include "../ra/achievements.h"
+#include "../ui/sfx.h"
 
 #include "libretro.h"
 #include "../platform/platform.h"
@@ -280,6 +282,18 @@ static void apply_game_fixes(void)
         snprintf(text, sizeof(text), "%.2f", g->pgxp_tolerance);
         set_option("swanstation_GPU_PGXPTolerance", text);
     }
+    if (g->set & GDT_DEPTH_THRESHOLD)
+    {
+        char text[16];
+        snprintf(text, sizeof(text), "%.0f", g->pgxp_depth_threshold);
+        set_option("swanstation_GPU_PGXPDepthClearThreshold", text);
+    }
+    if (g->set & GDT_NORM_DEPTH)
+    {
+        const Option *depth = find_option("swanstation_GPU_PGXPDepthBuffer");
+        if (g->norm_depth == 1 || (depth && !strcmp(depth->value, "true")))
+            set_option("swanstation_GPU_PGXPNormalizeDepth", "true");
+    }
     if (g->set & GDT_LINE_MODE)
         set_option("swanstation_GPU_LineDetectMode",
                    g->line_mode == 3 ? "AggressiveTriangles" : g->line_mode == 2 ? "BasicTriangles" : "Quads");
@@ -295,8 +309,25 @@ static void apply_game_fixes(void)
     }
 }
 
+/* The core's "GPU_Renderer": Vulkan unless the player chose Software, or (PC) there is no Vulkan screen to show it. */
+static const char *renderer_option(void)
+{
+    if (session_renderer == 1)
+        return "Software";
+#if defined(SwanStationPS5_VULKAN)
+#if defined(SwanStationPS5_DESKTOP)
+    if (!vkp_describe()[0])
+        return "Software";
+#endif
+    return "Vulkan";
+#else
+    return "Software";
+#endif
+}
+
 static void apply_swanstation_options(const Settings *s)
 {
+    bool stretch = false;
     static const char *const regions[] = {"Auto", "NTSC-J", "NTSC-U", "PAL"};
     int level = s->internal_res >= 1 && s->internal_res <= 16 ? s->internal_res : 1;
     if (game_fixes & GDB_NO_UPSCALING)
@@ -335,9 +366,20 @@ static void apply_swanstation_options(const Settings *s)
             osd_wanted = !strcmp(value, "true");
             value = "true";
         }
+        if (!strcmp(SS_OPTS[i].key, "swanstation_Display_AspectRatio"))
+        {
+            stretch = !strcmp(value, "Stretch");
+            if (stretch)
+                value = "Custom";
+        }
         set_option(SS_OPTS[i].key, value);
         if (!strcmp(SS_OPTS[i].key, "swanstation_Display_CropMode"))
             crop_borders = !strcmp(value, "Borders");
+    }
+    if (stretch)
+    {
+        set_option_int("swanstation_Display_CustomAspectRatioNumerator", plat_width());
+        set_option_int("swanstation_Display_CustomAspectRatioDenominator", plat_height());
     }
     set_option("swanstation_CPU_FastmemMode", "LUT");
     apply_game_fixes();
@@ -433,6 +475,11 @@ static void RETRO_CALLCONV core_log(enum retro_log_level level, const char *fmt,
     va_start(args, fmt);
     vsnprintf(line, sizeof(line), fmt, args);
     va_end(args);
+#if defined(SwanStationPS5_DESKTOP)
+    /* a desktop driver lists hundreds of Vulkan extensions, one line each: 1 MB of log per game */
+    if (strstr(line, "Available extension: "))
+        return;
+#endif
     SwanStationPS5_log("core: %s", line);
 }
 
@@ -839,13 +886,23 @@ static void RETRO_CALLCONV audio_cb(int16_t left, int16_t right)
     if (speculative)
         return;
     int16_t frame[2] = {left, right};
+    sfx_mix(frame, 1);
     plat_audio_push(frame, 1);
 }
 
 static size_t RETRO_CALLCONV audio_batch_cb(const int16_t *data, size_t frames)
 {
-    if (!speculative)
-        plat_audio_push(data, frames);
+    if (speculative)
+        return frames;
+    int16_t mixed[2 * 1024];
+    for (size_t done = 0; done < frames;)
+    {
+        const size_t n = frames - done < 1024 ? frames - done : 1024;
+        memcpy(mixed, data + done * 2, n * 4);
+        sfx_mix(mixed, n);
+        plat_audio_push(mixed, n);
+        done += n;
+    }
     return frames;
 }
 
@@ -1348,6 +1405,7 @@ bool host_unserialize(const void *buffer, size_t size)
     if (!loaded || !core->unserialize(buffer, size))
         return false;
     plat_audio_clear();
+    ra_clear_indicators(); /* the game jumped: the challenge icons and attempt timers shown are no longer known */
     return true;
 }
 
@@ -1386,6 +1444,25 @@ bool host_capture(uint8_t *rgba, int w, int h)
     return true;
 }
 
+int host_capture_begin(uint8_t *rgba, int w, int h)
+{
+#if defined(SwanStationPS5_VULKAN)
+    if (loaded && hw_running && !frame_data && frame_w && frame_h)
+        return vkp_capture_begin(w, h, (int)frame_w, (int)frame_h) ? 0 : -1;
+#endif
+    return host_capture(rgba, w, h) ? 1 : -1;
+}
+
+int host_capture_poll(uint8_t *rgba, int w, int h, bool wait)
+{
+#if defined(SwanStationPS5_VULKAN)
+    return vkp_capture_poll(rgba, w, h, wait);
+#else
+    (void)rgba, (void)w, (void)h, (void)wait;
+    return -1;
+#endif
+}
+
 bool host_load_state(const char *path)
 {
     if (!loaded)
@@ -1403,7 +1480,10 @@ bool host_load_state(const char *path)
     free(buffer);
     fclose(f);
     if (ok)
+    {
         plat_audio_clear();
+        ra_clear_indicators();
+    }
     return ok;
 }
 

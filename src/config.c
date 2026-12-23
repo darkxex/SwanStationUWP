@@ -20,9 +20,10 @@ void config_defaults(Settings *s)
     s->internal_res = 9; /* 9x (4K) */
     s->cd_speed = 1;
     s->frame_pacing = true; /* Video sync */
+    s->black_frame_intensity = 50;
     s->true_colour = true; /* True Color is on by default */
     s->upscale = 2;
-    s->upscale_filter = UPSCALE_XBR;
+    s->upscale_filter = UPSCALE_SHARP;
     s->region = REGION_AUTO;
     s->dithering = true;
     s->analog = true; /* DualShock: it starts in digital mode, so digital-only games still work */
@@ -40,8 +41,11 @@ void config_defaults(Settings *s)
     s->theme = THEME_GRAYRAT; /* Grayrat (ui/theme.h) */
     s->pgxp = true; /* no wobbling polygons */
     s->ra_popups = true;
+    s->ra_popup_sound = true;
     s->hd_textures = true;
     s->ra_tracker = true;
+    s->ra_challenges = true;
+    s->ra_lb_tracker = true;
     s->brightness = 1;
     s->game_fixes = true;
     s->disc_animation = true;
@@ -200,8 +204,14 @@ static bool config_apply(Settings *s, const char *path)
             s->mc_y = clamp_int(atoi(value), -500, 500);
         else if (strcmp(key, "ra_popups") == 0)
             s->ra_popups = as_bool(value);
+        else if (strcmp(key, "ra_popup_sound") == 0)
+            s->ra_popup_sound = as_bool(value);
         else if (strcmp(key, "ra_tracker") == 0)
             s->ra_tracker = as_bool(value);
+        else if (strcmp(key, "ra_challenges") == 0)
+            s->ra_challenges = as_bool(value);
+        else if (strcmp(key, "ra_lb_tracker") == 0)
+            s->ra_lb_tracker = as_bool(value);
         else if (strcmp(key, "ra_popup_style") == 0)
             s->ra_popup_style = atoi(value) % 3;
         else if (strcmp(key, "stick_deadzone") == 0)
@@ -262,6 +272,10 @@ static bool config_apply(Settings *s, const char *path)
             s->nostalgia = as_bool(value);
         else if (strcmp(key, "frame_pacing") == 0)
             s->frame_pacing = as_bool(value);
+        else if (strcmp(key, "black_frames") == 0)
+            s->black_frames = as_bool(value);
+        else if (strcmp(key, "black_frame_intensity") == 0)
+            s->black_frame_intensity = clamp_int(atoi(value), 0, 100);
         else if (strcmp(key, "video_out") == 0)
             s->video_out = atoi(value) % 2;
         else if (strcmp(key, "framegen") == 0)
@@ -430,6 +444,8 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "version=%s\n", SwanStationPS5_VERSION); /* a newer version starts with clean settings (main.c) */
     fprintf(f, "pgxp=%d\nra_popups=%d\nra_tracker=%d\ncrop_edges=%d\n", s->pgxp, s->ra_popups, s->ra_tracker,
             s->crop_edges);
+    fprintf(f, "ra_challenges=%d\nra_lb_tracker=%d\nra_popup_sound=%d\n", s->ra_challenges, s->ra_lb_tracker,
+            s->ra_popup_sound);
     fprintf(f, "manual_crop=%d\nmc_w=%d\nmc_h=%d\nmc_x=%d\nmc_y=%d\n", s->manual_crop, s->mc_w, s->mc_h, s->mc_x, s->mc_y);
     fprintf(f, "ra_popup_style=%d\nshader=%d\nhd_textures=%d\ntheme=%d\n", s->ra_popup_style,
             s->shader, s->hd_textures, s->theme);
@@ -441,6 +457,7 @@ bool config_save(const Settings *s, const char *path)
             s->msaa, s->texture_filter, s->filter_2d, s->supersampling, s->deinterlace, s->pal60, s->game_fixes);
     fprintf(f, "fmv_smooth=%d\ntrue_colour=%d\nboot_intro=%d\nsharpen=%d\ndisc_animation=%d\ndisc_in_tray=%d\nnegcon=%d\njewel_cases=%d\ncase_lighting=%d\n",
             s->fmv_smooth, s->true_colour, s->boot_intro, s->sharpen, s->disc_animation, s->disc_in_tray, s->negcon, s->jewel_cases, s->case_lighting);
+    fprintf(f, "black_frames=%d\nblack_frame_intensity=%d\n", s->black_frames, s->black_frame_intensity);
     fprintf(f, "run_ahead=%d\nfast_effects=%d\nframegen=%d\nvideo_out=%d\nfsr=%d\nframe_pacing=%d\nnostalgia=%d\n", s->run_ahead,
             s->fast_effects, s->framegen, s->video_out, s->fsr, s->frame_pacing, s->nostalgia);
     for (int i = 0; i < SS_OPT_COUNT; ++i)

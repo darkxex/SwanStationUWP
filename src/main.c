@@ -13,6 +13,7 @@
 #include "core/host.h"
 #include "core/swanstation_options.h"
 #include "bezels.h"
+#include "black_frames.h"
 #include "controls.h"
 #include "gamedb.h"
 #include "profiles.h"
@@ -23,7 +24,9 @@
 #include "play.h"
 #include "remote.h"
 #include "ra/achievements.h"
+#include "ra/badges.h"
 #include "stats.h"
+#include "state_save.h"
 #include "ui/coverflow.h"
 #include "ui/draw.h"
 #include "ui/icons.h"
@@ -697,6 +700,59 @@ static void draw_tracker(void)
         draw_rrect(x + 20, y + 62, bw * k < 10 ? 10 : bw * k, 10, 5, TH_GOLD);
 }
 
+/* The fast forward / rewind icon of this frame (0: none): draw_speed_icon puts it over everything. */
+static int speed_icon;
+
+/* Over everything, last of the frame: the pop-ups, the badges and the rest give way to it while the button is held. */
+static void draw_speed_icon(void)
+{
+    if (app.screen != SCREEN_GAME || !speed_icon)
+        return;
+    draw_rrect(plat_width() - 110, 30, 80, 60, 30, 0xb0000000u);
+    icon_draw(speed_icon, plat_width() - 92, 38, 44, TH_TEXT);
+}
+
+/* Where the leaderboard timers start, top left: under the FPS counter when it shows. */
+static float timers_top(void)
+{
+    return app.settings.show_fps ? 92.0f : 24.0f;
+}
+
+/* The badges of the achievements whose challenge is up (their Trigger flag), top right, one below the other, for as long as they are. They are
+ * drawn before the pop-ups, so a pop-up that comes up covers them while it lasts. */
+static void draw_challenges(void)
+{
+    RaChallenge list[8];
+    const int n = ra_challenges(list, 8);
+    if (!n)
+        return;
+    const float size = 56, gap = 16, x = plat_width() - 28 - size; /* the right edge */
+    for (int i = 0; i < n; ++i)
+    {
+        const float y = 28 + i * (size + gap); /* the top corner, one below the other */
+        draw_rrect(x - 4, y - 4, size + 8, size + 8, 12, TH_CARD_A(0xe0));
+        PlatTexture *badge = ra_badge(list[i].id, list[i].badge_url);
+        if (badge)
+            plat_draw_texture(badge, x, y, size, size, 0xffffffffu, false);
+        else
+            icon_draw(ICON_TROPHY, x + 8, y + 8, 40, TH_GOLD);
+    }
+}
+
+/* The live timer or value of the leaderboard attempts in progress, top left (under the FPS counter when it shows). */
+static void draw_lb_trackers(void)
+{
+    RaLbTracker list[4];
+    const int n = ra_lb_trackers(list, 4);
+    for (int i = 0; i < n; ++i)
+    {
+        const float w = text_width(30, FONT_BOLD, list[i].display) + 40, h = 48;
+        const float x = 24, y = timers_top() + i * (h + 10);
+        draw_rrect(x, y, w, h, 24, TH_CARD_A(0xe0));
+        text_draw(x + w * 0.5f, y + 8, 30, FONT_BOLD, TH_TEXT, ALIGN_CENTER, list[i].display);
+    }
+}
+
 /* Splits `s` into lines no wider than max_w, at its own line breaks and at spaces (or between characters when a word is wider, as in Japanese).
  * Returns how many lines were filled; what does not fit in max_lines is dropped. */
 #define WRAP_LINE 200
@@ -753,14 +809,20 @@ static void draw_achievement(void)
     const bool nostalgia = app.game && app.global.nostalgia && app.screen == SCREEN_GAME;
     if (app.screen == SCREEN_GAME && app.global.ra_tracker && !nostalgia)
         draw_tracker();
+    if (app.screen == SCREEN_GAME && app.global.ra_challenges && !nostalgia)
+        draw_challenges();
+    if (app.screen == SCREEN_GAME && app.global.ra_lb_tracker && !nostalgia && ra_hardcore())
+        draw_lb_trackers();
     static char title[96], detail[192];
     static uint64_t shown_at;
     const uint64_t length = 4500000;
-    static bool showing, quiet;
+    static bool showing;
+    static unsigned badge_id;
+    static PlatTexture *popup_badge;
     uint64_t now = plat_ticks_us();
     if (!showing || now > shown_at + length)
     {
-        showing = ra_next_message(title, sizeof(title), detail, sizeof(detail), &quiet);
+        showing = ra_next_message(title, sizeof(title), detail, sizeof(detail), &badge_id);
         if (!showing)
             return;
         /* pop-ups off: messages that arrive during play are dropped, not shown */
@@ -770,9 +832,10 @@ static void draw_achievement(void)
             return;
         }
         shown_at = now;
-        /* quiet: the summary shown when a game opens; the sound is for the rest */
-        if (!quiet)
-            sfx_play(SFX_SELECT);
+        plat_texture_free(popup_badge);
+        popup_badge = badge_id ? ra_badge_cached(badge_id) : NULL;
+        if (badge_id && app.global.ra_popups && app.global.ra_popup_sound)
+            sfx_play_notification();
     }
     float t = (float)(now - shown_at) / 1e6f, total = length / 1e6f;
     float in = t < 0.25f ? t / 0.25f : 1.0f, out = total - t < 0.4f ? (total - t) / 0.4f : 1.0f;
@@ -790,7 +853,10 @@ static void draw_achievement(void)
         float lh = 52 + (n > 1 ? (n - 1) * 28 : 0);
         float lx = (plat_width() - lw) * 0.5f, ly = 24 - slide * 0.5f;
         draw_rrect(lx, ly, lw, lh, n > 1 ? TH_RADIUS_SMALL : 26, argb_alpha(TH_CARD_A(0xf0), a));
-        icon_draw(ICON_TROPHY, lx + 18, ly + 11, 30, argb_alpha(TH_GOLD, a));
+        if (popup_badge)
+            plat_draw_texture(popup_badge, lx + 18, ly + 11, 30, 30, argb_alpha(0xffffffffu, a), false);
+        else
+            icon_draw(ICON_TROPHY, lx + 18, ly + 11, 30, argb_alpha(TH_GOLD, a));
         for (int i = 0; i < n; ++i)
             text_draw_fit(lx + 60, ly + 13 + i * 28, 22, FONT_REGULAR, argb_alpha(TH_TEXT, a), ALIGN_LEFT, lw - 80,
                           rows[i]);
@@ -805,7 +871,10 @@ static void draw_achievement(void)
               by = (plat_height() - bh) * 0.5f - 40 + slide * 0.4f;
         draw_rrect(bx, by, bw, bh, TH_RADIUS, argb_alpha(TH_CARD_A(0xf0), a));
         draw_circle(bx + bw * 0.5f, by + 92, 62, argb_alpha(0xff2a2410u, a));
-        icon_draw(ICON_TROPHY, bx + bw * 0.5f - 44, by + 48, 88, argb_alpha(TH_GOLD, a));
+        if (popup_badge)
+            plat_draw_texture(popup_badge, bx + bw * 0.5f - 55, by + 37, 110, 110, argb_alpha(0xffffffffu, a), false);
+        else
+            icon_draw(ICON_TROPHY, bx + bw * 0.5f - 44, by + 48, 88, argb_alpha(TH_GOLD, a));
         text_draw_fit(bx + bw * 0.5f, by + 176, 34, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_CENTER, bw - 60, title);
         for (int i = 0; i < n; ++i)
             text_draw_fit(bx + bw * 0.5f, by + 230 + i * 28, 22, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_CENTER,
@@ -817,7 +886,10 @@ static void draw_achievement(void)
     const float w = 660, h = 116 + (n > 1 ? (n - 1) * 28 : 0), x = plat_width() - w - 48 + slide, y = 48;
     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD_A(0xf0), a));
     draw_rrect(x + 18, y + 18, 80, 80, TH_RADIUS_SMALL, argb_alpha(0xff2a2410u, a));
-    icon_draw(ICON_TROPHY, x + 30, y + 30, 56, argb_alpha(TH_GOLD, a));
+    if (popup_badge)
+        plat_draw_texture(popup_badge, x + 18, y + 18, 80, 80, argb_alpha(0xffffffffu, a), false);
+    else
+        icon_draw(ICON_TROPHY, x + 30, y + 30, 56, argb_alpha(TH_GOLD, a));
     text_draw_fit(x + 120, y + 20, 30, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, w - 140, title);
     for (int i = 0; i < n; ++i)
         text_draw_fit(x + 120, y + 66 + i * 28, 22, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_LEFT, w - 140,
@@ -829,6 +901,8 @@ static void draw_achievement(void)
 static void draw_timer(void);
 
 static bool speed_changed; /* fast forward or rewind: not the game's normal speed */
+
+static BlackFramePhase black_frame_phase;
 
 void app_draw_game(uint8_t dim)
 {
@@ -1280,6 +1354,7 @@ void app_start_game(int index, bool resume)
         app_toast("Translation patch applied");
     if (resume)
         play_load_resume();
+    plat_prepare_game(&app.settings);
     app.screen = SCREEN_GAME;
 }
 
@@ -1316,6 +1391,7 @@ void app_start_bios(void)
     plat_audio_open(host_sample_rate());
     plat_audio_clear();
     cheats_clear(&app.cheats);
+    plat_prepare_game(&app.settings);
     app_toast_for(menu_combo_hint(), 8.0f);
     app.screen = SCREEN_GAME;
 }
@@ -1348,18 +1424,51 @@ static void restart_for_clean_memory(void)
 #endif
 }
 
+/* While a game is played (signed in to RetroAchievements), downloads the badge pictures that are missing for its achievements, once
+ * per game. */
+static void badges_prefetch_tick(void)
+{
+    static char for_game[64];
+    static bool started;
+    if (!app.game || game_is_bios(app.game))
+    {
+        if (for_game[0])
+            ra_badges_prefetch_stop();
+        for_game[0] = '\0';
+        return;
+    }
+    if (strcmp(for_game, app.game->id) != 0)
+    {
+        ra_badges_prefetch_stop();
+        str_copy(for_game, sizeof(for_game), app.game->id);
+        started = false;
+    }
+    int unlocked, total;
+    if (started || app.screen != SCREEN_GAME || !ra_signed_in() || !ra_game_progress(&unlocked, &total))
+        return;
+    static RaBadgeJob jobs[600];
+    ra_badges_prefetch(jobs, ra_badge_jobs(jobs, 600));
+    started = true;
+}
+
+static void store_ra_progress(GameStats *st)
+{
+    int soft, hard, total;
+    if (!st || !ra_game_progress_modes(&soft, &hard, &total))
+        return;
+    st->ach_soft = soft;
+    st->ach_hard = hard;
+    st->ach_total = total;
+    st->ach_unlocked = ra_hardcore() ? hard : soft;
+}
+
 void app_stop_game(void)
 {
     host_set_region_override(NULL);
     play_save_resume(false);
+    state_save_flush();
     play_rewind_reset();
-    int unlocked, total;
-    GameStats *st = app.game && !game_is_bios(app.game) ? stats_get(app.game->id) : NULL;
-    if (st && ra_game_progress(&unlocked, &total))
-    {
-        st->ach_unlocked = unlocked;
-        st->ach_total = total;
-    }
+    store_ra_progress(app.game && !game_is_bios(app.game) ? stats_get(app.game->id) : NULL);
     stats_save();
     if (!game_is_bios(app.game))
         ra_game_unloaded();
@@ -1649,14 +1758,20 @@ static void game_screen(PadState *pads)
         runs = 2;
     else if (queued > per_frame * 5)
         runs = 0;
-    /* Optimal frame pacing: one frame per refresh, the sound stretched (at most 0.5 %) to keep the queue where it is.
-     * Only when the screen's rate and the core's are within 3 % (else 0 and 2 frames per refresh, as before). */
+    /* Video sync: one core frame per refresh (every other refresh for BFI). */
     double sound_ratio = 1.0;
+    const bool fast_forward = fast && !ra_hardcore();
     bool optimal_active = false;
+    bool bfi_active = false;
     {
         const double display_hz = plat_display_hz(), core_hz = host_fps();
-        if (app.settings.frame_pacing && !app.settings.framegen && !back && !fast && display_hz > 20.0 && core_hz > 20.0 &&
-            display_hz > core_hz * 0.97 && display_hz < core_hz * 1.03)
+        bfi_active = black_frames_active(app.screen == SCREEN_GAME && app.settings.black_frames &&
+                                            app.settings.black_frame_intensity > 0,
+                                        app.settings.frame_pacing, app.settings.framegen,
+                                        display_hz, core_hz);
+        if (app.settings.frame_pacing && !app.settings.framegen && !back && !fast_forward &&
+            display_hz > 20.0 && core_hz > 20.0 &&
+            ((display_hz > core_hz * 0.97 && display_hz < core_hz * 1.03) || bfi_active))
         {
             runs = 1;
             optimal_active = true;
@@ -1685,12 +1800,18 @@ static void game_screen(PadState *pads)
         plat_audio_clear();
         runs = 0;
     }
-    else if (fast && !ra_hardcore())
+    else if (fast_forward)
     {
         runs = 4;
         if (queued > per_frame * 3)
             plat_audio_clear(); /* keep up instead of queueing sound */
     }
+#if defined(SwanStationPS5_DESKTOP)
+    plat_want_fps_limit(fast_forward || back ? 0.0 : host_fps()); /* one present per core frame: 59.94 NTSC, 50 PAL */
+#endif
+    const BlackFrameStep bfi = black_frames_step(&black_frame_phase, bfi_active, runs, fast_forward || back);
+    const bool bfi_dim = bfi.dim;
+    runs = bfi.runs;
     if (timer.running)
         timer.seconds += app.dt;
     static uint64_t emu_us, loops_since;
@@ -1739,10 +1860,10 @@ static void game_screen(PadState *pads)
             host_set_speculative(false);
         }
     }
-    /* quick resume: a background save every three minutes */
+    /* Quick resume: checkpoint every three minutes. */
     static float since_resume;
     since_resume += app.dt;
-    if (since_resume > 180.0f)
+    if (since_resume > 180.0f && !bfi_dim)
     {
         since_resume = 0;
         play_save_resume(true);
@@ -1754,7 +1875,7 @@ static void game_screen(PadState *pads)
     if (app.settings.autosave > 0 && !ra_hardcore())
     {
         auto_since += app.dt;
-        if (auto_since > app.settings.autosave * 300.0f)
+        if (auto_since > app.settings.autosave * 300.0f && !bfi_dim)
         {
             auto_since = 0;
             if (play_save_auto())
@@ -1804,11 +1925,11 @@ static void game_screen(PadState *pads)
         fps_frames = 0;
         fps_window_start = now;
     }
-    if (runs == 0 && now - last_us < 4000)
+    if (!bfi_active && runs == 0 && now - last_us < 4000)
         plat_sleep_us(1000);
     last_us = now;
 
-    app_draw_game(255);
+    app_draw_game(bfi_dim ? black_frames_dim(app.settings.black_frame_intensity) : 255);
     if (auto_shown > 0)
     {
         /* a quiet sign that an auto-save was written */
@@ -1837,12 +1958,7 @@ static void game_screen(PadState *pads)
         draw_rrect(24, 24, w, 52, 26, 0xb0000000u);
         text_draw(44, 36, 26, FONT_BOLD, TH_GOOD, ALIGN_LEFT, f);
     }
-    if (fast || back)
-    {
-        int icon = back ? ICON_HISTORY : ICON_PLAYER_TRACK_NEXT;
-        draw_rrect(plat_width() - 110, 30, 80, 60, 30, 0xb0000000u);
-        icon_draw(icon, plat_width() - 92, 38, 44, TH_TEXT);
-    }
+    speed_icon = (fast || back) ? (back ? ICON_HISTORY : ICON_PLAYER_TRACK_NEXT) : 0; /* drawn by draw_speed_icon, over everything */
     app_draw_toast();
 }
 
@@ -1863,13 +1979,8 @@ static void count_play_time(void)
     uint64_t now = plat_ticks_us();
     if (now - saved_at > 60000000) /* write it down once a minute */
     {
-        int unlocked, total;
-        if (st && ra_game_progress(&unlocked, &total))
-        {
-            st->ach_unlocked = unlocked;
-            st->ach_total = total;
-        }
-        stats_save();
+        store_ra_progress(st);
+        stats_save_async();
         saved_at = now;
     }
 }
@@ -2022,12 +2133,14 @@ int main(int argc, char **argv)
     i18n_set(app.global.language);
     theme_apply(app.global.theme);
     stats_load(app.paths.user);
+    state_save_init();
     plat_audio_open(UI_RATE);
     sfx_init(UI_RATE);
     sfx_configure(app.global.ui_sound, (app.global.ui_volume + 1) * 25);
     if (!app.storage_error[0])
     {
         ra_init(&app.paths);
+        stats_set_ra_mode(ra_hardcore());
         gamedb_start(); /* DuckStation's game database, downloaded once */
     }
     remote_update(app.global.remote && !app.storage_error[0]);
@@ -2080,7 +2193,12 @@ int main(int argc, char **argv)
             message_box_input(&pressed);
         /* the shelf and settings paint a full-screen backdrop: no clear needed */
         bool backdrop = app.screen == SCREEN_LIBRARY || (app.screen == SCREEN_SETTINGS && !app.game);
-        plat_begin_frame(backdrop ? 0 : 0xff000000u);
+        state_save_poll();
+        if (!plat_begin_frame(backdrop ? 0 : 0xff000000u))
+        {
+            plat_sleep_us(1000);
+            continue;
+        }
         static const char *const screen_names[] = {"library", "game",         "menu",
                                                    "settings", "cheats", "achievements",
                                                    "memory cards", "library stats", "manual",
@@ -2094,6 +2212,7 @@ int main(int argc, char **argv)
         case SCREEN_GAME:
             if (last_screen != SCREEN_GAME)
             {
+                black_frame_phase = BFI_BRIGHT;
                 int connected = 0;
                 uint32_t held = 0;
                 for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
@@ -2142,17 +2261,18 @@ int main(int argc, char **argv)
                 if (app.settings.manual_crop)
                 {
                     const int up = (pressed & BIT(BTN_UP)) != 0, down = (pressed & BIT(BTN_DOWN)) != 0,
-                              left = (pressed & BIT(BTN_LEFT)) != 0, right = (pressed & BIT(BTN_RIGHT)) != 0;
+                              left = (pressed & BIT(BTN_LEFT)) != 0, right = (pressed & BIT(BTN_RIGHT)) != 0,
+                              l1 = (pressed & BIT(BTN_L1)) != 0, r1 = (pressed & BIT(BTN_R1)) != 0;
                     if (pressed & BIT(BTN_SQUARE))
-                        manual_crop_edit(0, 0, true);
+                        manual_crop_edit(0, 0, 0, true);
                     else
-                        manual_crop_edit(right - left, 2 * (down - up), false);
+                        manual_crop_edit(right - left, 2 * (down - up), 2 * (r1 - l1), false);
                 }
                 game_screen(idle);
                 if (app.settings.manual_crop)
                 {
                     const float t = app.settings_preview_time, in = t < 0.25f ? t / 0.25f : 1.0f;
-                    const float w = 900, h = 230, x = (plat_width() - w) * 0.5f, y = plat_height() - h - 36 + (1.0f - in) * 60.0f;
+                    const float w = 900, h = 266, x = (plat_width() - w) * 0.5f, y = plat_height() - h - 36 + (1.0f - in) * 60.0f;
                     char values[96], ratio[24];
                     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD_A(0xf0), in));
                     text_draw_fit(x + 36, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, in), ALIGN_LEFT, w - 72,
@@ -2162,12 +2282,15 @@ int main(int argc, char **argv)
                     text_draw_fit(x + 36, y + 102, 24, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, in), ALIGN_LEFT, w - 72,
                                   tr("{Up} {Down}  Move the picture up or down"));
                     text_draw_fit(x + 36, y + 138, 24, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, in), ALIGN_LEFT, w - 72,
+                                  tr("{L1} {R1}  Move the picture left or right"));
+                    text_draw_fit(x + 36, y + 174, 24, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, in), ALIGN_LEFT, w - 72,
                                   tr("{Square}  Back to the original area"));
                     crop_ratio_text(ratio, sizeof(ratio),
                                     (play_widescreen_active() ? 16.0f / 9.0f : host_aspect()) * app.settings.mc_w /
                                         app.settings.mc_h);
-                    snprintf(values, sizeof(values), "%d%%   %+d   %s", app.settings.mc_w, app.settings.mc_y, ratio);
-                    text_draw_fit(x + 36, y + 180, 22, FONT_BOLD, argb_alpha(TH_TEXT, in), ALIGN_LEFT, w - 72, values);
+                    snprintf(values, sizeof(values), "%d%%   x %+d   y %+d   %s", app.settings.mc_w, app.settings.mc_x,
+                             app.settings.mc_y, ratio);
+                    text_draw_fit(x + 36, y + 216, 22, FONT_BOLD, argb_alpha(TH_TEXT, in), ALIGN_LEFT, w - 72, values);
                 }
                 {
                     const float t = app.settings_preview_time, in = t < 0.25f ? t / 0.25f : 1.0f,
@@ -2199,11 +2322,14 @@ int main(int argc, char **argv)
         }
         last_screen = this_screen;
         count_play_time();
+        badges_prefetch_tick();
         remote_frame();
         /* a game's cheat file arrived from libretro-database */
         {
             const bool nostalgia = app.game && app.global.nostalgia && app.screen == SCREEN_GAME;
             sfx_silence(nostalgia);
+            sfx_game_audio(app.game && app.screen == SCREEN_GAME);
+            sfx_pump();
         }
         if (cheats_fetch_finished() && app.game && !ra_hardcore() &&
             cheats_load(&app.cheats, app.game, app.paths.cheats))
@@ -2220,6 +2346,7 @@ int main(int argc, char **argv)
         message_box_draw();
         question_draw();
         toast_render();
+        draw_speed_icon();
         plat_end_frame();
     }
 
@@ -2228,8 +2355,9 @@ int main(int argc, char **argv)
     SwanStationPS5_log("shutdown: leaving the main loop");
     if (app.game)
         app_stop_game();
+    state_save_shutdown();
     config_save(&app.global, app.paths.config);
-    stats_save();
+    stats_shutdown();
     SwanStationPS5_log("shutdown: settings and stats saved");
 #if !defined(__PROSPERO__)
     /* the console takes the title down with its threads and sockets: waiting for them (a cover download, a
@@ -2240,6 +2368,7 @@ int main(int argc, char **argv)
     covers_stop();
     plat_audio_close();
     icons_shutdown();
+    ra_badges_shutdown();
     text_shutdown();
     library_free(&app.library);
     SwanStationPS5_log("shutdown: interface freed");
@@ -2271,6 +2400,7 @@ int main(int argc, char **argv)
         }
     }
     icons_shutdown();
+    ra_badges_shutdown();
     text_shutdown();
     library_free(&app.library);
     SwanStationPS5_log("shutdown: interface freed");

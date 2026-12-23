@@ -95,8 +95,8 @@ void shelf_screen(uint32_t pressed);
 void settings_screen(uint32_t pressed);
 /* Manual crop (Settings > Display): changes the picture's width / height (percent) and position (thousandths of the
  * screen) in the settings the row edits; reset puts it back as it was drawn by default. */
-void manual_crop_edit(int grow, int dy, bool reset);
-void manual_crop_fix(void); /* the picture's area keeps the aspect ratio and is not moved sideways */
+void manual_crop_edit(int grow, int dy, int dx, bool reset);
+void manual_crop_fix(void); /* the picture's area keeps the aspect ratio (width and height made equal) */
 bool settings_preview_allowed(void); /* the main settings view (not the button-mapping, players or profiles pages) */
 void menu_screen(uint32_t pressed);
 void cheats_screen(uint32_t pressed);
@@ -136,9 +136,10 @@ bool shelf_idle(void);
 struct PlatTexture *shelf_no_cover(void);
 /* A game's cover for screens other than the shelf: assets/nocover2.png when it has none. Not to be freed. */
 struct PlatTexture *shelf_cover_or_none(int index);
-/* Puts the cursor on the game and starts it from the beginning, with no Continue box: a disc put in the drive. With
- * `direct` (the app was opened by the disc daemon, nobody is watching) it also skips the opening animation and the
- * click; otherwise it plays as when ✕ is pressed. False if the shelf is busy or the game cannot be shown. */
+/* Puts the cursor on the game and starts it: a disc put in the drive. When the game has a quick-resume save, the
+ * Continue or Start over box comes first. With `direct` (the app was opened by the disc daemon, nobody is watching) and
+ * no box, it also skips the opening animation and the click; otherwise it plays as when ✕ is pressed. False if the
+ * shelf is busy or the game cannot be shown. */
 bool shelf_show_game(int library_index); /* moves the cursor to the game (the shelf shows all if its category hides it) */
 bool shelf_play_game(int library_index, bool direct);
 /* The same as pressing X on the game: offers Continue or Start over when it has a quick-resume save, else starts it. */

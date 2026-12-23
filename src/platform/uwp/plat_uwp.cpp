@@ -448,7 +448,20 @@ extern "C" void plat_audio_clear(void)
 extern "C" int plat_width(void) { return SCREEN_W; }
 extern "C" int plat_height(void) { return SCREEN_H; }
 
-extern "C" void plat_begin_frame(uint32_t clear_argb) { dxp_ui_begin(clear_argb); }
+extern "C" bool plat_begin_frame(uint32_t clear_argb)
+{
+    dxp_ui_begin(clear_argb);
+    return true;
+}
+
+/* The Direct3D 11 screen has no frame to wait for: the interface is 1920x1080 on every output. */
+extern "C" float plat_ui_scale(void) { return 1.0f; }
+
+/* Nothing to prepare: the screen's filters are built when the first frame of the game arrives. */
+extern "C" void plat_prepare_game(const Settings *) {}
+
+/* The picture is drawn whole: no crop of its height inside plat_game_rect. */
+extern "C" float plat_game_crop(void) { return 0.0f; }
 
 static float colour_k[3] = {1.0f, 1.0f, 0.0f}; /* brightness, saturation, warmth */
 

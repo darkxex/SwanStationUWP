@@ -47,6 +47,10 @@ bool plat_gpu_ui_active(void); /* the shelf and the menus are drawn by the GPU (
 bool plat_set_output(int resolution); /* 0 1080p, 1 1440p, 2 4K, at once (the GPU interface only); false when it can't be done */
 bool plat_open_file_access_settings(void); /* Windows' page that lets the app read every file; false where there is none */
 void plat_want_output(int resolution); /* before plat_init: 0 1080p, 1 1440p, 2 4K (with the GPU interface; 1080p when the TV lacks it) */
+#if defined(SwanStationPS5_DESKTOP)
+void plat_want_fps_limit(double hz); /* PC: at most this many presents a second (0: no limit); the game's own rate while it runs */
+#endif
+float plat_ui_scale(void); /* how many real pixels the interface has per 1080p one (PC: follows the window; 1 elsewhere) */
 /* The console's time of day as the user set it up ("21:42" or "9:42 PM"). */
 void plat_clock(char *out, size_t size);
 /* The console's language as one of ours (LANG_*): French, Portuguese, Spanish (Spain or Latin America) and Japanese
@@ -73,17 +77,22 @@ double plat_display_hz(void);            /* the screen's refresh rate, 0 when un
 /* Drawing in output pixels (1920x1080 on Xbox). */
 int plat_width(void);
 int plat_height(void);
-void plat_begin_frame(uint32_t clear_argb);
+/* False: no output image; skip emulation. */
+bool plat_begin_frame(uint32_t clear_argb);
 /* pixel_format: 0 = 0RGB1555, 1 = XRGB8888, 2 = RGB565 (libretro numbering). */
 /* upscale 1..4 prescales 32-bit frames with `filter` (enum UpscaleFilter) before the final scale. */
 void plat_upload_game(const void *pixels, int width, int height, size_t pitch, int pixel_format,
                       int upscale, int filter);
 /* The core rendered this frame on the GPU (v2): the screen draws it. */
 void plat_upload_game_gpu(int width, int height);
+/* After loading the core/resume state, before the first gameplay frame. */
+void plat_prepare_game(const Settings *settings);
 void plat_draw_game(const Settings *settings, float display_aspect, uint8_t dim);
 void plat_fill_rect(int x, int y, int w, int h, uint32_t argb);
 /* Where plat_draw_game last put the picture (for borders around it). */
 void plat_game_rect(int *x, int *y, int *w, int *h);
+/* The share of the picture's height cut at the top and at the bottom of what plat_game_rect holds (0 when none). */
+float plat_game_crop(void);
 void plat_end_frame(void);
 
 /* Textures and textured triangle meshes: the UI (covers in perspective,

@@ -13,6 +13,7 @@
 #include "../platform/platform.h"
 #include "../platform/xbr.h"
 #include "../ra/achievements.h"
+#include "../stats.h"
 #include "../remote.h"
 #include "../../third_party/qrcodegen/qrcodegen.h"
 #include "coverflow.h"
@@ -36,6 +37,7 @@ enum Kind
 {
     K_CHOICE,
     K_TOGGLE,
+    K_SLIDER,
     K_ACTION,
     K_INFO,
 };
@@ -157,15 +159,11 @@ static const char *const VIDEO_OUTS[] = {"60 Hz", "120 Hz"};
 static const char *const SORTS[] = {"Title", "Recently played", "Most played", "Region"};
 
 static const Row DISPLAY[] = {
-    /* "Upscale filter" and "Upscale" are CPU prescalers (Scale2x, xBR) for the software frames of the old core;
-     * SwanStation draws on the GPU and never goes through them, so they did nothing. To bring them back, restore
-     * these two rows and the "Picture" group header on the first one.
-    {"Picture", "Upscale filter", "How pixels are smoothed when the picture is enlarged.", K_CHOICE,
+    /* "Upscale filter" and "Upscale" (under "Internal resolution") are CPU prescalers (Scale2x, xBR) for the software
+     * renderer's frames: the GPU renderer never goes through them, and the descriptions say so. */
+    {"Picture", "Upscale filter (CPU)", "How pixels are smoothed when the picture is enlarged. Only with the CPU renderer.", K_CHOICE,
      APPLY_NOW, SP_NONE, false, INT_FIELD(upscale_filter), FILTERS, 3, 0},
-    {NULL, "Upscale", "Enlarges the picture before it is scaled to the screen.", K_CHOICE, APPLY_NOW,
-     SP_NONE, false, INT_FIELD(upscale), UPSCALE, 4, 1},
-    */
-    {"Picture", "Shader", "Gives the picture the look of a CRT TV, a handheld LCD or the analog NTSC signal. The most detailed ones are heavy.",
+    {NULL, "Shader", "Gives the picture the look of a CRT TV, a handheld LCD or the analog NTSC signal. The most detailed ones are heavy.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(shader), SHADERS, 14, 0, SHADER_ORDER},
     {NULL, "AMD FidelityFX Super Resolution",
      "Scales the picture to your screen before the shader, following the edges of the image, and sharpens it (AMD FSR 1).",
@@ -174,11 +172,17 @@ static const Row DISPLAY[] = {
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(sharpen), SHARPENS, 3, 0},
     {NULL, "Crop black edges", "Hides the black lines many games leave at the top and bottom, which an old TV hid. Pair with Stretch to fill the screen.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(crop_edges), CROPS, 3, 0},
-    {NULL, "Manual crop", "Ignores the crop mode and draws the whole picture, whose area you set yourself. Open the preview with {View button}: {Left}/{Right} stretch or narrow the picture keeping its aspect ratio, and {Up}/{Down} move it up or down. Turn it off and everything is as it was.",
+    {NULL, "Manual crop", "Ignores the crop mode and draws the whole picture, whose area you set yourself. Open the preview with {View button}: {Left}/{Right} stretch or narrow the picture keeping its aspect ratio, {Up}/{Down} move it up or down, and {L1}/{R1} left or right. Turn it off and everything is as it was.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(manual_crop), OFF_ON, 2, 0},
     {NULL, "Generate frames",
      "Adds frames AMD FSR 3 makes between the game's own, so motion looks smoother. x2: one between each two, so 30 fps shows at 60 and, with Video output at 120 Hz, 60 fps shows at 120. x4: three between each two, only with Video output at 120 Hz: a 30 fps game shows at 120. With Video output at 60 Hz it only doubles. Each extra frame adds a little input lag. It works at once. Video output is changed above and applies the next time the app starts.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(framegen), FRAMEGENS, 3, 0},
+    {NULL, "Black frame insertion",
+     "At 120 Hz, dims every other refresh for 60 Hz cores, including during fast forward and rewind. Clearer motion, but a darker picture and visible flicker. Set the amount with BFI intensity. Needs Video sync on and Generate frames off. Inactive at 60 Hz, for PAL games, and in menus.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(black_frames), OFF_ON, 2, 0},
+    {NULL, "BFI intensity",
+     "How much the intervening frame is dimmed: 0% keeps full brightness (no BFI), 50% halves its brightness, and 100% makes it fully black. Default: 50%. Requires Black frame insertion on. Adjust with Left / Right.",
+     K_SLIDER, APPLY_NOW, SP_NONE, false, INT_FIELD(black_frame_intensity), NULL, 101, 0},
     {NULL, "Load HD textures",
      "Loads HD texture packs. Over FTP, go to LocalState/SwanStation/cache/ and create the folder textures if it doesn't exist, then create your game's folder inside it, for example \"SCUS-94900\" (Crash Bandicoot), and put the pack's PNG files there. Needs the GPU renderer. Takes effect with the next game.",
      K_TOGGLE, APPLY_NEXT_GAME, SP_HDTEX, false, NO_FIELD, OFF_ON, 2, 0},
@@ -210,6 +214,8 @@ static const Row GRAPHICS[] = {
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(renderer), RENDERERS, 2, 0},
     {NULL, "Internal resolution", "Draws 3D at a higher resolution: sharper polygons.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(internal_res), INTERNAL, 16, 1},
+    {NULL, "Upscale (CPU)", "Enlarges the picture before it is scaled to the screen. Only with the CPU renderer.", K_CHOICE, APPLY_NOW,
+     SP_NONE, false, INT_FIELD(upscale), UPSCALE, 4, 1},
     {NULL, "Precise geometry (PGXP)", "Stops polygons wobbling and textures warping.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(pgxp), OFF_ON, 2, 0},
     {NULL, "True colour", "Draws in 32-bit colour, without the dot pattern or colour banding. Pairs well with a high internal resolution.",
@@ -259,10 +265,17 @@ static const Row ACHIEVEMENTS[] = {
      K_ACTION, APPLY_NOW, SP_PROFILE, true, NO_FIELD, NULL, 0, 0},
     {"While playing", "Unlock pop-ups", "The banner when you earn an achievement. Off only hides it: achievements still unlock.",
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(ra_popups), OFF_ON, 2, 0},
+    {NULL, "Unlock sound", "Plays a sound when an achievement unlocks. Needs Unlock pop-ups on, and it is silent in Nostalgia mode.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(ra_popup_sound), OFF_ON, 2, 0},
     {NULL, "Pop-up style", "Banner: top right. Compact: a small line at the top. Big trophy: in the middle, like the Xbox's.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(ra_popup_style), POPUP_STYLES, 3, 0},
     {NULL, "Progress tracker", "The small card when a counted achievement moves (18/80 dragons).", K_TOGGLE,
      APPLY_NOW, SP_NONE, true, BOOL_FIELD(ra_tracker), OFF_ON, 2, 0},
+    {NULL, "Challenge indicators",
+     "The badges of the achievements whose challenge is up (a condition you are meeting right now), also marked in the list.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(ra_challenges), OFF_ON, 2, 0},
+    {NULL, "Leaderboard tracker", "The live timer or value of a leaderboard attempt while you play (hardcore).", K_TOGGLE,
+     APPLY_NOW, SP_NONE, true, BOOL_FIELD(ra_lb_tracker), OFF_ON, 2, 0},
     {"Play", "Hardcore mode", "Earn hardcore achievements: save states and cheats are off. Turning it on restarts the game.",
      K_TOGGLE, APPLY_NOW, SP_HARDCORE, true, NO_FIELD, OFF_ON, 2, 0},
 };
@@ -609,7 +622,10 @@ static void add_swanstation_rows(Tab *tab, const Row *base, int base_count, cons
     for (int c = 0; c < ncat; ++c)
     {
         bool first = true;
-        snprintf(groups[categories[c]], sizeof(groups[0]), "%s (Core)", SS_CATEGORY_NAMES[categories[c]]);
+        if (categories[c] == SSC_LEGACY) /* its own group, not one of the core's */
+            snprintf(groups[categories[c]], sizeof(groups[0]), "%s", SS_CATEGORY_NAMES[categories[c]]);
+        else
+            snprintf(groups[categories[c]], sizeof(groups[0]), "%s (Core)", SS_CATEGORY_NAMES[categories[c]]);
         for (int i = 0; i < SS_OPT_COUNT; ++i)
         {
             if (SS_OPTS[i].category != categories[c] || n >= MAX_ROWS || is_aspect_option(i) || is_widescreen_option(i) ||
@@ -682,8 +698,8 @@ static void ensure_rows(void)
         }
         else if (base == GRAPHICS)
         {
-            static const int cats[] = {SSC_ENHANCEMENT};
-            add_swanstation_rows(&TABS[t], base, count, cats, 1);
+            static const int cats[] = {SSC_LEGACY, SSC_ENHANCEMENT};
+            add_swanstation_rows(&TABS[t], base, count, cats, 2);
         }
         else if (base == DISPLAY)
         {
@@ -762,6 +778,7 @@ static struct
     float tab_x, tab_w, sel_y, scroll, scope_x, remap_y;
     float switch_t[MAX_ROWS];
     int drive; /* the drive shown in Drives */
+    float reset_hold; /* seconds {Triangle} has been held to reset the tab */
 } S;
 
 /* The game whose own settings the "This game" side edits: the running one, or the shelf's (Settings opened from the shelf) */
@@ -975,8 +992,11 @@ static int read_value(const Row *r)
  * changed there (it is changed in "All games") */
 static bool row_locked(const Row *r)
 {
-    return r->global_only && S.game_scope && scope_game() && (r->kind == K_CHOICE || r->kind == K_TOGGLE);
+    return r->global_only && S.game_scope && scope_game() &&
+           (r->kind == K_CHOICE || r->kind == K_TOGGLE || r->kind == K_SLIDER);
 }
+
+static bool bulk_reset; /* every row is being put back to default: the running game is told once, at the end */
 
 static void write_value(const Row *r, int v)
 {
@@ -1001,6 +1021,7 @@ static void write_value(const Row *r, int v)
             return;
         }
         ra_set_hardcore(v != 0); /* turning it on restarts the game */
+        stats_set_ra_mode(v != 0);
         if (v)
             cheats_clear(&app.cheats);
         return;
@@ -1016,6 +1037,8 @@ static void write_value(const Row *r, int v)
         *(bool *)base = v != 0;
     else
         *(int *)base = value_of(r, v) + r->base;
+    if (v && r->is_bool && r->offset == (int)offsetof(Settings, ra_popup_sound))
+        sfx_play_notification();
     /* console-wide edits reach the running game unless it has its own settings */
     if (t == &app.global && (!scope_game() || !app.game_has_own || r->global_only))
     {
@@ -1036,7 +1059,7 @@ static void write_value(const Row *r, int v)
         remote_update(app.global.remote);
     if (r->special == SP_SOUND)
         sfx_configure(app.global.ui_sound, (app.global.ui_volume + 1) * 25);
-    if (app.game)
+    if (app.game && !bulk_reset)
     {
         host_apply_settings(&app.settings);
         controls_reconfigure(app.game, &app.settings);
@@ -1071,11 +1094,10 @@ void manual_crop_fix(void)
     for (int i = 0; i < 2 && list[i]; ++i)
     {
         list[i]->mc_w = list[i]->mc_h = (list[i]->mc_w + list[i]->mc_h + 1) / 2;
-        list[i]->mc_x = 0;
     }
 }
 
-void manual_crop_edit(int grow, int dy, bool reset)
+void manual_crop_edit(int grow, int dy, int dx, bool reset)
 {
     Settings *list[2];
     if (!mc_targets(list))
@@ -1091,6 +1113,7 @@ void manual_crop_edit(int grow, int dy, bool reset)
         }
         s->mc_w = s->mc_h = mc_clamp(s->mc_w + grow, 25, 150);
         s->mc_y = mc_clamp(s->mc_y + dy, -500, 500);
+        s->mc_x = mc_clamp(s->mc_x + dx, -500, 500);
     }
 }
 
@@ -1123,6 +1146,11 @@ static const char *value_label(const Row *r, char *buf, size_t size)
     case SP_FILE_ACCESS: return app.file_access_denied ? tr("Blocked") : tr("Allowed");
     default: break;
     }
+    if (r->kind == K_SLIDER)
+    {
+        snprintf(buf, size, "%d%%", v + r->base);
+        return buf;
+    }
     if (!r->labels || v < 0 || v >= r->count)
         return "";
     return tr(r->labels[v]);
@@ -1135,7 +1163,28 @@ static void default_value(const Row *r)
     Settings d;
     config_defaults(&d);
     const char *base = (const char *)&d + r->offset;
+    const char *now = (const char *)target(r) + r->offset;
+    if (r->is_bool ? *(const bool *)now == *(const bool *)base : *(const int *)now == *(const int *)base)
+        return;
     write_value(r, r->is_bool ? (*(const bool *)base ? 1 : 0) : label_of(r, *(const int *)base - r->base));
+}
+
+#define RESET_HOLD 1.0f /* seconds {Triangle} is held to put the tab's settings back to default */
+
+/* Every row that has a value in the selected tab: what the settings list shows, for the side being edited (all games or
+ * this game). Rows that are not settings (accounts, actions) are left alone. */
+static void default_tab(void)
+{
+    bulk_reset = true;
+    for (int i = 0; i < TABS[S.tab].count; ++i)
+        default_value(&TABS[S.tab].rows[i]);
+    bulk_reset = false;
+    if (app.game)
+    {
+        host_apply_settings(&app.settings);
+        controls_reconfigure(app.game, &app.settings);
+    }
+    app_save_settings();
 }
 
 /* ---------------------------------------------------------------- the button-mapping page */
@@ -1939,6 +1988,19 @@ static void draw_rows(void)
             draw_switch(right - 40 * 2.1f, ry + 18, 40, *st);
             break;
         }
+        case K_SLIDER:
+        {
+            const float width = 210.0f;
+            const float left = right - 95.0f - width;
+            float fraction = (float)read_value(r) / (float)(r->count - 1);
+            draw_rrect(left, ry + 33, width, 10, 5, TH_SWITCH_OFF);
+            if (fraction > 0)
+                draw_rrect(left, ry + 33, width * fraction, 10, 5, TH_FOCUS);
+            draw_circle(left + width * fraction, ry + 38, 10, TH_TEXT);
+            text_draw(right, ry + 24, 24, FONT_REGULAR, TH_TEXT_SOFT, ALIGN_RIGHT,
+                      value_label(r, buf, sizeof(buf)));
+            break;
+        }
         case K_ACTION:
             icon_draw(ICON_CHEVRON_RIGHT, right - 36, ry + 21, 34, TH_TEXT_SOFT);
             if (r->special == SP_USBFOLDER || r->special == SP_FILE_ACCESS)
@@ -2137,6 +2199,15 @@ void settings_screen(uint32_t pressed)
         int delta = (pressed & BIT(BTN_RIGHT)) ? 1 : (pressed & BIT(BTN_LEFT)) ? -1 : 0;
         if ((pressed & BIT(BTN_CROSS)) && (r->kind == K_CHOICE || r->kind == K_TOGGLE))
             delta = 1;
+        if (delta && r->kind == K_SLIDER)
+        {
+            int v = read_value(r) + delta;
+            if (v >= 0 && v < r->count)
+            {
+                write_value(r, v);
+                sfx_play(SFX_CLICK);
+            }
+        }
         if (delta && (r->kind == K_CHOICE || r->kind == K_TOGGLE))
         {
             int count = r->kind == K_TOGGLE ? 2 : r->count;
@@ -2167,6 +2238,30 @@ void settings_screen(uint32_t pressed)
             sfx_play(SFX_CLICK);
         }
     }
+    {
+        /* {Triangle} held: the selected tab's settings go back to default (a bar fills up to it) */
+        static float held;
+        static bool done;
+        const bool tri = (app.pads[app_nav_pad()].buttons & BIT(BTN_TRIANGLE)) != 0;
+        if (tri && !done)
+        {
+            held += app.dt;
+            if (held >= RESET_HOLD)
+            {
+                held = 0.0f;
+                done = true;
+                default_tab();
+                sfx_play(SFX_BACK);
+                app_toast("This tab's settings are back to default.");
+            }
+        }
+        else if (!tri)
+        {
+            held = 0.0f;
+            done = false;
+        }
+        S.reset_hold = held;
+    }
     if ((pressed & BIT(BTN_SQUARE)) && scope_game() && app.game_has_own)
     {
         /* back to the console-wide settings for this game */
@@ -2194,10 +2289,20 @@ void settings_screen(uint32_t pressed)
 
     draw_rows();
     draw_help(r);
+    if (S.reset_hold > 0.12f)
+    {
+        const char *msg = tr("Keep holding to put this tab's settings back to default...");
+        const float w = text_width(26, FONT_REGULAR, msg) + 96, h = 84;
+        const float x = (plat_width() - w) * 0.5f, y = plat_height() - 300;
+        draw_rrect(x, y, w, h, TH_RADIUS_SMALL, 0xf0000000u | (TH_PILL & 0xffffffu));
+        text_draw(plat_width() * 0.5f, y + 12, 26, FONT_REGULAR, TH_TEXT, ALIGN_CENTER, msg);
+        draw_rrect(x + 32, y + 56, w - 64, 12, 6, TH_DIVIDER);
+        draw_rrect(x + 32, y + 56, fmaxf(12.0f, (w - 64) * fminf(S.reset_hold / RESET_HOLD, 1.0f)), 12, 6, TH_DANGER);
+    }
     if (scope_game() && app.game_has_own && S.game_scope)
     {
         static const int glyphs[] = {GLYPH_CROSS, GLYPH_CIRCLE, GLYPH_TRIANGLE, GLYPH_SQUARE, GLYPH_TOUCHPAD};
-        const char *const labels[] = {"Change", "Back", "Default", "Use all-games settings",
+        const char *const labels[] = {"Change", "Back", "Default (hold: tab)", "Use all-games settings",
                                       app.settings.manual_crop ? "Preview with manual crop" : "Preview"};
         app_draw_hints(glyphs, labels, app.game ? 5 : 4, NULL);
         const HintCombo right[1] = {{{GLYPH_L1, GLYPH_R1}, 2, '/', "Tabs"}};
@@ -2206,7 +2311,7 @@ void settings_screen(uint32_t pressed)
     else
     {
         static const int glyphs[] = {GLYPH_CROSS, GLYPH_CIRCLE, GLYPH_TRIANGLE, GLYPH_TOUCHPAD};
-        const char *const labels[] = {"Change", "Back", "Default",
+        const char *const labels[] = {"Change", "Back", "Default (hold: tab)",
                                       app.settings.manual_crop ? "Preview with manual crop" : "Preview"};
         app_draw_hints(glyphs, labels, app.game ? 4 : 3, NULL);
         const HintCombo right[1] = {{{GLYPH_L1, GLYPH_R1}, 2, '/', "Tabs"}};
@@ -2278,6 +2383,10 @@ int settings_json(char *out, size_t size)
                 PUT(",\"kind\":\"info\",\"text\":");
                 at = json_text(out, size, at, value_label(r, buf, sizeof(buf)));
             }
+            else if (r->kind == K_SLIDER)
+            {
+                PUT(",\"kind\":\"slider\",\"value\":%d,\"min\":0,\"max\":%d", read_value(r), r->count - 1);
+            }
             else
             {
                 PUT(",\"kind\":\"%s\",\"value\":%d,\"labels\":[", r->kind == K_TOGGLE ? "toggle" : "choice",
@@ -2316,7 +2425,7 @@ const char *settings_set_by_key(const char *key, int value)
     if (sscanf(key, "%d.%d", &t, &i) != 2 || t < 0 || t >= TAB_COUNT || i < 0 || i >= TABS[t].count)
         return NULL;
     const Row *r = &TABS[t].rows[i];
-    if (r->kind != K_CHOICE && r->kind != K_TOGGLE)
+    if (r->kind != K_CHOICE && r->kind != K_TOGGLE && r->kind != K_SLIDER)
         return NULL;
     int count = r->kind == K_TOGGLE ? 2 : r->count;
     if (value < 0 || value >= count || value_conflicts(r, value))

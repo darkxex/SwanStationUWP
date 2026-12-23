@@ -81,10 +81,10 @@ static const char *const v38[] = {"true", "false"};
 static const char *const l38[] = {"Enabled", "Disabled"};
 static const char *const v39[] = {"-1.0", "0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5", "5.0", "5.5", "6.0", "6.5", "7.0", "7.5", "8.0", "8.5", "9.0", "9.5", "10.0"};
 static const char *const l39[] = {"None", "0.5 pixels", "1.0 pixels", "1.5 pixels", "2.0 pixels", "2.5 pixels", "3.0 pixels", "3.5 pixels", "4.0 pixels", "4.5 pixels", "5.0 pixels", "5.5 pixels", "6.0 pixels", "6.5 pixels", "7.0 pixels", "7.5 pixels", "8.0 pixels", "8.5 pixels", "9.0 pixels", "9.0 pixels", "10.0 pixels"};
-static const char *const v40[] = {"5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95", "100", "105", "110", "115", "120", "125", "130", "135", "140", "145", "150", "155", "160", "165", "170", "175", "180", "185", "190", "195", "200", "205", "210", "215", "220", "225", "230", "235", "240", "245", "250", "255", "260", "265", "270", "275", "280", "285", "290", "295", "300", "305", "310", "315", "320", "325", "330", "335", "340", "345", "350", "355", "360", "365", "370", "375", "380", "385", "390", "395", "400", "405", "410", "415", "420", "425", "430", "435", "440", "445", "450", "455", "460", "465", "470", "475", "480", "485", "490", "495", "500"};
-static const char *const l40[] = {"5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95", "100", "105", "110", "115", "120", "125", "130", "135", "140", "145", "150", "155", "160", "165", "170", "175", "180", "185", "190", "195", "200", "205", "210", "215", "220", "225", "230", "235", "240", "245", "250", "255", "260", "265", "270", "275", "280", "285", "290", "295", "300", "305", "310", "315", "320", "325", "330", "335", "340", "345", "350", "355", "360", "365", "370", "375", "380", "385", "390", "395", "400", "405", "410", "415", "420", "425", "430", "435", "440", "445", "450", "455", "460", "465", "470", "475", "480", "485", "490", "495", "500"};
-static const char *const v41[] = {"4:3", "16:9", "19:9", "20:9", "Custom", "Auto", "Native", "PAR 1:1"};
-static const char *const l41[] = {"4:3", "16:9", "19:9", "20:9", "Custom", "Corrected (NTSC)", "Corrected (Region Native)", "Uncorrected (PAR 1:1)"};
+static const char *const v40[] = {"64","128","256","384","512","768","1024","1536","2048","3072","4096","5120","6144","8192","12288","16384","24576","32768","49152","65535"};
+static const char *const l40[] = {"64","128","256","384","512","768","1024","1536","2048","3072","4096","5120","6144","8192","12288","16384","24576","32768","49152","65535"};
+static const char *const v41[] = {"Auto", "Stretch", "4:3", "16:9", "19:9", "20:9", "21:9", "16:10", "PAR 1:1", "Custom"};
+static const char *const l41[] = {"Auto (Game Native)", "Stretch to Fill", "4:3", "16:9", "19:9", "20:9", "21:9", "16:10", "PAR 1:1", "Custom"};
 static const char *const v42[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50"};
 static const char *const l42[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50"};
 static const char *const v43[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50"};
@@ -187,8 +187,18 @@ static const char *const v91[] = {"true", "false"};
 static const char *const l91[] = {"Enabled", "Disabled"};
 static const char *const v92[] = {"true", "false"};
 static const char *const l92[] = {"Enabled", "Disabled"};
+static const char *const v93[] = {"true", "false"};
+static const char *const l93[] = {"Enabled", "Disabled"};
+static const char *const v94[] = {"true", "false"};
+static const char *const l94[] = {"Enabled", "Disabled"};
+static const char *const v95[] = {"true", "false"};
+static const char *const l95[] = {"Enabled", "Disabled"};
+static const char *const v96[] = {"true", "false"};
+static const char *const l96[] = {"Enabled", "Disabled"};
+static const char *const v97[] = {"true", "false"};
+static const char *const l97[] = {"Enabled", "Disabled"};
 
-const char *const SS_CATEGORY_NAMES[SSC_COUNT] = {"Console", "Enhancements", "Display", "Controller ports", "Advanced"};
+const char *const SS_CATEGORY_NAMES[SSC_COUNT] = {"Console", "Enhancements", "Display", "Controller ports", "Advanced", "Inherited"};
 
 const SsOpt SS_OPTS[SS_OPT_COUNT] = {
     {"swanstation_BIOS_PathNTSCJ", "NTSC-J BIOS (Restart)",
@@ -313,10 +323,10 @@ const SsOpt SS_OPTS[SS_OPT_COUNT] = {
      SSC_ENHANCEMENT, 21, 0, v39, l39},
     {"swanstation_GPU_PGXPDepthClearThreshold", "PGXP Depth Clear Threshold",
      "Sets the threshold for the PGXP Depth Buffer.",
-     SSC_ENHANCEMENT, 100, 59, v40, l40},
+     SSC_ENHANCEMENT, 20, 10, v40, l40},
     {"swanstation_Display_AspectRatio", "Core Provided Aspect Ratio",
-     "Sets the preferred aspect ratio. Will only work when the 'Core Provided' aspect ratio is selected inside RetroArch's Video settings. Will be forced to 'Corrected (NTSC)' when using a Namco GunCon controller",
-     SSC_DISPLAY, 8, 0, v41, l41},
+     "Sets the aspect ratio of the picture. Auto uses the game's own; Stretch to Fill uses the whole screen.",
+     SSC_DISPLAY, 10, 2, v41, l41},
     {"swanstation_Display_CustomAspectRatioNumerator", "Custom Aspect Ratio Numerator",
      "Sets the numerator for the custom aspect ratio, e.g. 4 in 4:3.",
      SSC_DISPLAY, 50, 3, v42, l42},
@@ -470,4 +480,19 @@ const SsOpt SS_OPTS[SS_OPT_COUNT] = {
     {"swanstation_Audio_FastHook", "Use Per-Frame Audio Batching (Restart)",
      "Drains all SPU samples to the frontend once per emulated frame, instead of pushing each chunk as the SPU produces it. This is faster and produces more even audio batching, and is the right choice for almost every game. A small number of titles (notably Formula 1 / Formula 1 '97) hang at boot if audio is not delivered to the frontend mid-frame; the core auto-disables this option for those known titles, but if a game freezes at startup with audio enabled, try disabling this manually.",
      SSC_ADVANCED, 2, 0, v92, l92},
+    {"swanstation_GPU_AccurateBlending", "Accurate Blending",
+     "Blends transparent pixels the way the console does, in the shader, instead of with the GPU's own blending. It is used with one sample of MSAA and while the PGXP depth buffer is off. Only applies to the hardware renderers.",
+     SSC_LEGACY, 2, 0, v93, l93},
+    {"swanstation_GPU_CloseGaps", "Close Gaps Between Polygons",
+     "Draws solid polygons a little larger above 1x resolution, to close the gaps that show between them. Blended polygons and 2D rectangles are left as they are. Only applies to the hardware renderers.",
+     SSC_LEGACY, 2, 1, v94, l94},
+    {"swanstation_GPU_ExactLines", "Exact Lines",
+     "Draws lines the way the console's hardware does instead of approximating them. Only applies to the hardware renderers.",
+     SSC_LEGACY, 2, 0, v95, l95},
+    {"swanstation_TextureReplacements_EnableTextureBlocks", "HD Texture Blocks",
+     "Uses the HD textures of a texture pack by the game's texture blocks. It does nothing when the game has no pack. Only applies to the hardware renderers.",
+     SSC_LEGACY, 2, 1, v96, l96},
+    {"swanstation_TextureReplacements_DumpTextureBlocks", "Dump Texture Blocks",
+     "Writes out the texture blocks the game uses, for those who make texture packs. It slows the game down while it is on.",
+     SSC_LEGACY, 2, 1, v97, l97},
 };

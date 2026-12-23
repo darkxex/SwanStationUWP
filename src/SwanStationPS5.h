@@ -115,7 +115,10 @@ typedef struct
     int mc_w, mc_h;       /* manual crop: the picture's width and height as a percentage of its normal size (25..150) */
     int mc_x, mc_y;       /* manual crop: how far the picture is moved, in thousandths of the screen (-500..500) */
     bool ra_popups;       /* achievement unlock banners while playing */
+    bool ra_popup_sound;  /* the notification sound when an achievement unlocks (with the banners on) */
     bool ra_tracker;      /* the progress card when a counted achievement moves */
+    bool ra_challenges;   /* the badges of the achievements whose Trigger flag is up (challenge indicators) */
+    bool ra_lb_tracker;   /* the live timer or value of a leaderboard attempt */
     int ra_popup_style;   /* 0 banner, 1 compact, 2 big trophy */
     int bios_start;       /* Start BIOS boots this region's BIOS: 0 NTSC-U (default), 1 NTSC-J, 2 PAL; not saved */
     int stick_deadzone;   /* 0 off, 1..4: 5, 10, 15, 20 % of the stick's travel ignored */
@@ -149,6 +152,8 @@ typedef struct
     char usb_folder[48];  /* a folder name looked for on USB drives: /mnt/ext0/<name>, /mnt/ext1/<name> and /mnt/usb0/<name> to /mnt/usb7/<name> (empty: none) */
     bool nostalgia;       /* while a game is played: no sound of the app, no notices or trophies, and the game is silent */
     bool frame_pacing;    /* Video sync: one game frame per screen refresh, the sound stretched by a hair to keep up; off: synchronised to the sound */
+    bool black_frames;    /* dim intervening refreshes at 120 Hz */
+    int black_frame_intensity; /* intervening frame's dimming, 0-100 percent */
     int video_out;        /* picture output to the TV: 0 60 Hz, 1 120 Hz (from the next start) */
     int framegen;         /* generated frames: 0 off, 1 one between two of the game's (x2), 2 three (x4, a 30 fps game on a 120 Hz screen) */
     int aspect_before_wide; /* the aspect ratio (index) the widescreen hack replaced with 16:9, or -1; saved by value */

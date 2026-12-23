@@ -282,6 +282,7 @@ void menu_screen(uint32_t pressed)
             app.screen = SCREEN_GAME;
             return;
         case MI_SAVE:
+            state_save_flush();
             make_dirs(app.paths.states);
             if (host_save_state(st))
             {
@@ -295,6 +296,7 @@ void menu_screen(uint32_t pressed)
             sfx_play(SFX_SELECT);
             return;
         case MI_LOAD:
+            state_save_flush();
             if (ra_hardcore())
                 str_copy(msg, sizeof(msg), tr("Not allowed in hardcore mode"));
             else if (host_load_state(st))
@@ -309,6 +311,7 @@ void menu_screen(uint32_t pressed)
             return;
         case MI_AUTO:
         {
+            state_save_flush();
             char path[SwanStationPS5_PATH_MAX];
             if (ra_hardcore())
                 str_copy(msg, sizeof(msg), tr("Not allowed in hardcore mode"));
@@ -374,6 +377,7 @@ void menu_screen(uint32_t pressed)
             app_open_settings(SCREEN_MENU);
             return;
         case MI_RESET:
+            state_save_flush();
             host_reset();
             ra_reset();
             app_toast("Console reset");
@@ -691,10 +695,13 @@ void cheats_screen(uint32_t pressed)
 /* ---------------------------------------------------------------- achievements */
 
 #define MAX_ACH 400
+#define MAX_LB 64
 
 static struct
 {
     RaAchievement list[MAX_ACH];
+    RaLeaderboard lb[MAX_LB];
+    int lb_count;
     int count, cursor;
     float scroll, sel_y;
     PlatTexture *badge[MAX_ACH];
@@ -751,14 +758,25 @@ static int ach_view[MAX_ACH], ach_view_count, ach_tab;
 static void build_ach_view(void)
 {
     ach_view_count = 0;
+    if (ach_tab == 2) /* the leaderboards: in the game's own order */
+    {
+        for (int i = 0; i < A.lb_count; ++i)
+            ach_view[ach_view_count++] = i;
+        A.cursor = 0;
+        A.scroll = 0;
+        A.sel_y = 0;
+        return;
+    }
     for (int i = 0; i < A.count; ++i)
         if (A.list[i].unlocked == (ach_tab == 1))
             ach_view[ach_view_count++] = i;
-    if (ach_tab == 0) /* insertion sort: furthest along first, list order otherwise */
+    if (ach_tab == 0) /* insertion sort: the challenges that are up first, then furthest along, list order otherwise */
         for (int i = 1; i < ach_view_count; ++i)
         {
             int v = ach_view[i], j = i;
-            while (j > 0 && A.list[ach_view[j - 1]].percent < A.list[v].percent)
+            while (j > 0 && (A.list[ach_view[j - 1]].challenge < A.list[v].challenge ||
+                             (A.list[ach_view[j - 1]].challenge == A.list[v].challenge &&
+                              A.list[ach_view[j - 1]].percent < A.list[v].percent)))
             {
                 ach_view[j] = ach_view[j - 1];
                 --j;
@@ -774,6 +792,7 @@ void achievements_open(void)
 {
     stop_fetcher();
     A.count = ra_list(A.list, MAX_ACH);
+    A.lb_count = ra_leaderboards(A.lb, MAX_LB);
     ach_tab = 0;
     build_ach_view();
     A.cursor = 0;
@@ -788,9 +807,11 @@ void achievements_screen(uint32_t pressed)
 {
     const int rows = 7;
     const float row_h = 104, top = 214, x = 260, w = plat_width() - 520.0f;
+    const int tabs = A.lb_count ? 3 : 2; /* Achievable, Achieved and, when the game has them, Leaderboards */
     if (pressed & (BIT(BTN_L1) | BIT(BTN_R1) | BIT(BTN_LEFT) | BIT(BTN_RIGHT)))
     {
-        ach_tab ^= 1;
+        const int step = (pressed & (BIT(BTN_L1) | BIT(BTN_LEFT))) ? tabs - 1 : 1;
+        ach_tab = (ach_tab + step) % tabs;
         build_ach_view();
         sfx_play(SFX_CLICK);
     }
@@ -837,13 +858,14 @@ void achievements_screen(uint32_t pressed)
         draw_rrect(bx, 62, bw, 10, 5, TH_PILL);
         draw_rrect(bx, 62, bw * unlocked / A.count, 10, 5, TH_GOLD);
     }
-    /* the two tabs */
+    /* the tabs */
     {
-        char label[2][64];
+        char label[3][64];
         snprintf(label[0], sizeof(label[0]), "%s  %d", tr("Achievable"), A.count - unlocked);
         snprintf(label[1], sizeof(label[1]), "%s  %d", tr("Achieved"), unlocked);
+        snprintf(label[2], sizeof(label[2]), "%s  %d", tr("Leaderboards"), A.lb_count);
         float tx = x;
-        for (int t = 0; t < 2; ++t)
+        for (int t = 0; t < tabs; ++t)
         {
             float tw = text_width(22, FONT_REGULAR, label[t]) + 44;
             bool on = t == ach_tab;
@@ -852,6 +874,8 @@ void achievements_screen(uint32_t pressed)
                       ALIGN_CENTER, label[t]);
             tx += tw + 12;
         }
+        if (ach_tab == 2 && !ra_hardcore()) /* they only run in hardcore */
+            text_draw(x + w, 156, 20, FONT_REGULAR, TH_TEXT_DIM, ALIGN_RIGHT, tr("Leaderboards only run in hardcore mode."));
     }
 
     static int top_row;
@@ -874,6 +898,16 @@ void achievements_screen(uint32_t pressed)
         const int i = ach_view[k];
         const RaAchievement *a = &A.list[i];
         float y = top + (k - A.scroll) * row_h;
+        if (ach_tab == 2)
+        {
+            /* a leaderboard: its name and what it asks for */
+            const RaLeaderboard *l = &A.lb[i];
+            draw_rrect(x + 14, y + 10, 64, 64, 10, TH_PILL);
+            icon_draw(ICON_TROPHY, x + 26, y + 22, 40, TH_GOLD);
+            text_draw_fit(x + 100, y + 12, 26, FONT_BOLD, TH_TEXT, ALIGN_LEFT, w - 124, l->title);
+            text_draw_fit(x + 100, y + 48, 20, FONT_REGULAR, TH_TEXT_DIM, ALIGN_LEFT, w - 124, l->description);
+            continue;
+        }
         /* the badge, once downloaded; a trophy or a lock until then */
         if (!A.badge[i] && SDL_AtomicGet(&A.badge_ready[i]) == 1)
         {
@@ -903,6 +937,15 @@ void achievements_screen(uint32_t pressed)
         char pts[32];
         snprintf(pts, sizeof(pts), tr("%u points"), a->points);
         text_draw(x + w - 24, y + 14, 22, FONT_REGULAR, a->unlocked ? TH_GOLD : TH_TEXT_DIM, ALIGN_RIGHT, pts);
+        if (a->challenge)
+        {
+            /* its challenge is up now (the Trigger flag): its condition is being met */
+            const char *tag = tr("Challenge");
+            const float tw = text_width(18, FONT_BOLD, tag) + 24;
+            const float tx = x + w - 24 - text_width(22, FONT_REGULAR, pts) - 16 - tw;
+            draw_rrect(tx, y + 12, tw, 30, 15, 0xffe07a1fu);
+            text_draw(tx + tw * 0.5f, y + 17, 18, FONT_BOLD, 0xffffffffu, ALIGN_CENTER, tag);
+        }
         if (a->unlocked)
             icon_draw(ICON_CIRCLE_CHECK, x + w - 54, y + 46, 30, TH_GOOD);
         else if (a->progress[0])

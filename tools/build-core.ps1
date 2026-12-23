@@ -55,6 +55,14 @@ for ($i = 0; $i -lt $patches.Count; $i++) {
     if ($LASTEXITCODE -ne 0) { throw "$patch does not apply to the core's source." }
 }
 
+# MMPX filters for D3D11: HLSL (from the Vulkan GLSL) and its DXBC, generated here because the blobs are too big for a patch
+$fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+if (-not $fxc) { throw "fxc.exe (Windows SDK) not found: it is needed for the MMPX shaders." }
+python (Join-Path $root "tools\gen-mmpx-hlsl.py") $core
+if ($LASTEXITCODE -ne 0) { throw "gen-mmpx-hlsl.py failed." }
+python (Join-Path $root "tools\gen-mmpx-dxbc.py") $core --fxc $fxc.FullName
+if ($LASTEXITCODE -ne 0) { throw "gen-mmpx-dxbc.py failed." }
+
 # The core is a DLL of a UWP package: CMake's WindowsStore system, the recompiler on, no OpenGL/EGL/D3D backends
 # (a set system name is a cross build to CMake, which then leaves the processor empty: the core's CMakeLists needs it)
 & $cmake -S $core -B $build -G "Visual Studio 17 2022" -A x64 `
